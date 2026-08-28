@@ -12,7 +12,7 @@ U = Uniform(50, 150)
 c = 10
 r = 5
 q = 25
-Q(y, z, d) = -q * y - r * z
+Q(y, z) = -q * y - r * z
 
 d = rand(U, N)
 
@@ -25,7 +25,7 @@ d = rand(U, N)
 @constraint(m, y[1:N] + z[1:N] .<= x)
 
 # Define the objective function
-@objective(m, Min, c * x + 1 / N * sum(Q.(y, z, d)))
+@objective(m, Min, c * x + 1 / N * sum(Q.(y, z)))
 
 # Solve the model
 optimize!(m)
