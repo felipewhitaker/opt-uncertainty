@@ -1,0 +1,8 @@
+{
+    "[julia]": {
+        "editor.formatOnSave": true
+    },
+    "terminal.integrated.env.linux": {
+        "LD_LIBRARY_PATH": "/home/felipe/miniforge3/lib/"
+    }   
+}
