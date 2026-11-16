@@ -1,33 +1,38 @@
 """article/models/multistage.py
 
-Four-stage (weekly) model. One optional maintenance window per week; the
-condition (age) carries over between weeks, so early maintenance lowers the
-hazard in later stages -- the interlock now spans stages. Exogenous (g, p)
-scenarios enter via expectation (independence from failures); failures stay
-endogenous via the linear hazard. Crew cost: windows outside weekday office
-hours cost DOUBLE (CREW_MULT), a per-window coefficient linear in z.
+Four-stage (weekly) model. Up to ONE maintenance window per week (WEEKS
+windows over the horizon); equipment age carries across weeks, so early
+maintenance lowers the hazard in later stages -- the interlock spans stages.
+Exogenous (g, p) scenarios enter via expectation (independent of failures);
+failures stay endogenous via the linear hazard. Crew cost is deterministic
+and doubled off-hours/weekends.
 
 rho = 0   -> HERE-AND-NOW MILP over all four weeks. With multiple possible
-             resets the single-reset linearization of article.models.linear
-             no longer applies, so age uses an exact incremental recursion
-             with big-M: age[t] = 0 if maintenance occupies t,
-             else age[t] = age[t-1] + 1. Solver discovery is reused from
-             article.models.linear (same Pyomo structure).
+             resets, the single-reset linearization of article.models.linear
+             no longer applies, so age uses an exact INCREMENTAL recursion
+             with big-M:
+                 maintenance hour -> age[t] = 0,
+                 otherwise        -> age[t] = age[t-1] + 1.
+             (Big-M must exceed the maximum reachable age; see BIG_M.)
 rho > 0   -> ROLLING DD-DRO (receding horizon): each week, every candidate
              start (and skip) is evaluated against a KL ball around that
-             candidate's own hazard over the REMAINING horizon (assuming no
-             further maintenance afterwards -- conservative). The best
-             candidate is committed, age is updated, next stage repeats.
+             candidate's own hazard over the REMAINING horizon, assuming no
+             further maintenance afterwards (conservative). The best
+             candidate is committed, age is updated, the next stage repeats.
 
-Why compose linear + dddro instead of inheriting from either: a JOINTLY
+Why COMPOSE linear + dddro instead of inheriting from either: a jointly
 robust multistage program with endogenous ambiguity couples the inner max
-with the nonanticipativity constraints across stages -- there is no single
-MILP for rho > 0. The tractable decomposition is exactly this composition:
-the linear here-and-now core for expectations, the one-stage DD-DRO
-adversary applied sequentially for robustness. (Inheriting from dddro alone
-would lose the MILP path at rho = 0; from linear alone, the adversary.)
+to the nonanticipativity constraints across stages -- no single MILP exists
+for rho > 0. The tractable decomposition is this composition: the linear
+here-and-now core for expectations (rho = 0), the one-stage DD-DRO adversary
+applied sequentially for robustness (rho > 0).
 
-Interface: build() / solve() / solution() / run()
+NOTE on parameters: the MILP reads LAM0/K dynamically from article.data at
+build time (data.LAM0 / data.K); the rolling path reads them through
+data.hazard(). Both are deliberate, so article.endogeneity can plan under
+mis-specified hazard beliefs.
+
+Interface: build() / solve() / solution() / run(rho)
 """
 
 from __future__ import annotations
@@ -35,16 +40,14 @@ from __future__ import annotations
 import numpy as np
 import pyomo.environ as pyo
 
-from article.data import (A0, CREW_COST, CREW_MULT, K, Lbar, LAM0, T, T_TOT,
-                          WEEKS, WINDOW, Solution, age_profile_multi, crew_cost,
-                          downtime_e, hazard, remaining_losses, v)
+import article.data as data
+from article.data import (A0, CREW_COST, CREW_MULT, Lbar, T, T_TOT, WEEKS,
+                          WINDOW, Solution, age_profile_multi, crew_cost,
+                          downtime_e, remaining_losses, v)
 from article.models.dddro import kl_ball_worst_case
 
 NAME = "multistage"
-BIG_M = A0 + T_TOT + 1.0
-
-# Absolute start hours available in week w: w*T .. w*T + (T - WINDOW)
-STARTS = [(w, s) for w in range(WEEKS) for s in range(T - WINDOW + 1)]
+BIG_M = A0 + T_TOT + 1.0        # must exceed the maximum reachable age
 
 
 # =================================================================== rho = 0: MILP
@@ -91,7 +94,8 @@ def build() -> pyo.ConcreteModel:
         downtime_cost = sum(v[t] * mm.y[t] for t in mm.Th)           # = E[downtime]
         crew = sum(CREW_COST * float(CREW_MULT[w * T + s]) * mm.z[w, s]
                    for w in mm.Wk for s in mm.Sw)
-        fail_risk = sum((LAM0 + K * mm.age[t]) * Lbar[t] for t in mm.Th)
+        fail_risk = sum((data.LAM0 + data.K * mm.age[t]) * data.Lbar[t]
+                        for t in mm.Th)
         return downtime_cost + crew + fail_risk
     mdl.loss = pyo.Objective(rule=_loss, sense=pyo.minimize)
     return mdl
@@ -121,20 +125,21 @@ def solution(model: pyo.ConcreteModel) -> Solution:
 def _candidates(windows: list[int], h0: int, rho: float
                 ) -> list[tuple[float, int | None]]:
     """Robust cost of every week-w candidate: maintain at s (local hour) or skip.
-    Includes downtime, crew premium and the KL worst-case failure loss."""
+    Cost = expected downtime + crew premium + KL worst-case failure loss over
+    the remaining horizon (adversary assumes no further maintenance)."""
     rem_losses = remaining_losses(h0)
     candidates: list[tuple[float, int | None]] = []
     for s_loc in range(T - WINDOW + 1):
         s_abs = h0 + s_loc
         prof = age_profile_multi(windows + [s_abs])[h0:]
-        lam = hazard(prof)
+        lam = data.hazard(prof)
         probs = np.append(lam, max(1.0 - lam.sum(), 0.0))
         wc, _ = kl_ball_worst_case(probs, rem_losses, rho)
         candidates.append((downtime_e(s_abs) + crew_cost(s_abs) + wc, s_abs))
 
     # skip candidate
     prof = age_profile_multi(windows)[h0:]
-    lam = hazard(prof)
+    lam = data.hazard(prof)
     probs = np.append(lam, max(1.0 - lam.sum(), 0.0))
     wc, _ = kl_ball_worst_case(probs, rem_losses, rho)
     candidates.append((wc, None))
