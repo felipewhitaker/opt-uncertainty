@@ -15,7 +15,7 @@ Usage: python -m article.model
 
 import pyomo.environ as pyo
 
-from src.article.data import A0, K, L, LAM0, OUTAGE, T, WINDOW, v
+from article.data import A0, K, L, LAM0, OUTAGE, T, WINDOW, v
 
 
 def build(do_maint_allowed: bool = True) -> pyo.ConcreteModel:

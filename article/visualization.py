@@ -2,7 +2,7 @@
 
 Time-series view of the optimal maintenance solution: generation, price and
 realized revenue on a shared hourly axis, with the chosen maintenance window
-shaded. Uses the model from src.article.model and the data from src.article.data.
+shaded. Uses the model from article.model and the data from article.data.
 
 Usage: python -m article.visualization
 """
@@ -10,8 +10,8 @@ Usage: python -m article.visualization
 import matplotlib.pyplot as plt
 import pyomo.environ as pyo
 
-from src.article.data import A0, T, WINDOW, g, p, v
-from src.article.model import build, solution, solve
+from article.data import A0, T, WINDOW, g, p, v
+from article.model import build, solution, solve
 
 # ------------------------------------------------------------------ solve
 mdl = build()
