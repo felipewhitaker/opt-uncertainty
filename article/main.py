@@ -1,7 +1,7 @@
 """article/main.py
 
 Entry point: imports the selected model (default: linear), solves it, and
-shows the solution through article.visualization.
+shows the solution through article.visualization. Also exposes the backtest.
 
 Usage:
     python -m article.main                          # linear, week 1 of 4
@@ -9,7 +9,8 @@ Usage:
     python -m article.main --model dddro --rho 0.2
     python -m article.main --model multistage       # 4-week here-and-now MILP (rho = 0)
     python -m article.main --model multistage --rho 0.1   # rolling DD-DRO policy
-    python -m article.main --check                  # linear must equal dddro at rho = 0
+    python -m article.main --check                  # consistency checks
+    python -m article.main --backtest               # Monte Carlo policy evaluation
 """
 
 from __future__ import annotations
@@ -45,10 +46,13 @@ def main(argv=None) -> None:
                         help="model to solve (default: linear)")
     parser.add_argument("--rho", type=float, default=0.05,
                         help="KL ambiguity radius in nats (dddro / multistage)")
+    parser.add_argument("--nsim", type=int, default=500,
+                        help="simulation count for --backtest")
     parser.add_argument("--check", action="store_true",
-                        help="verify that dddro at rho = 0 reproduces linear "
-                             "(same window and objective; the multistage MILP is "
-                             "NOT compared because its lookahead can change week-0)")
+                        help="verify that dddro at rho = 0 reproduces linear")
+    parser.add_argument("--backtest", action="store_true",
+                        help="run the Monte Carlo policy backtest instead of "
+                             "solving/plottting a single model")
     args = parser.parse_args(argv)
 
     if args.check:
@@ -60,6 +64,11 @@ def main(argv=None) -> None:
         print(f"cross-check: linear -> action {lin.action}, obj {lin.objective:,.2f} | "
               f"dddro(rho=0) -> action {dd.action}, obj {dd.objective:,.2f}  "
               f"[{verdict}]\n")
+
+    if args.backtest:
+        from article.backtest import run as run_backtest
+        run_backtest(rho=args.rho, nsim=args.nsim)
+        return
 
     mod = get(args.model)
     sol = mod.run(rho=args.rho)
