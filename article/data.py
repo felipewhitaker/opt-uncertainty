@@ -12,9 +12,14 @@ failure process is estimated within the models from the endogenous hazard
 and the here-and-now models can simply use the scenario-mean series, staying
 linear. The DD-DRO ambiguity ball is placed ONLY on the failure distribution.
 
+Maintenance crew cost: windows starting OUTSIDE weekday office hours
+(09:00-18:00 Mon-Fri) cost DOUBLE the office-rate crew cost (night/weekend
+labor premium). Hour 0 of the horizon = Monday 00:00 of week 0.
+
 Exports
 -------
 constants : T, WEEKS, T_TOT, WINDOW, OUTAGE, A0, LAM0, K, N_SCEN, PI
+crew      : CREW_COST, OFFICE, CREW_MULT (T_TOT vector), crew_cost()
 scenarios : G, P (N_SCEN x T_TOT), V = G*P, L_sc (outage loss per scenario)
 means     : g, p, v (= E[V]), v_w (week 0), Lbar (= E[L_sc]), Lbar_w (week 0)
 derived   : ACTIONS, LOSSES, Action
@@ -36,11 +41,11 @@ T_TOT = WEEKS * T
 WINDOW = 4       # maintenance window length in hours
 OUTAGE = 24      # forced outage length after a failure, in hours
 A0 = 72          # hours since last maintenance at t = 0 (known initial state)
-LAM0 = 1e-4      # baseline hourly failure probability right after maintenance
-K = 2e-6         # hazard growth per hour of age: lambda_t = LAM0 + K * age_t
+LAM0 = 5e-2      # baseline hourly failure probability right after maintenance
+K = 2e-1         # hazard growth per hour of age: lambda_t = LAM0 + K * age_t
 
 # ------------------------------------------------------------------ (g, p) scenarios
-N_SCEN = 8
+N_SCEN = 30
 _rng = np.random.default_rng(0)
 _h = np.arange(T_TOT)
 
@@ -63,6 +68,24 @@ _idx = np.minimum(np.arange(T_TOT) + OUTAGE, T_TOT)
 L_sc = _cs[:, _idx] - _cs[:, np.arange(T_TOT)]
 Lbar = PI @ L_sc                            # expected outage loss per failure hour
 Lbar_w = Lbar[:T]                           # week-0 slice for single-week models
+
+# ------------------------------------------------------------------ crew cost of maintenance
+CREW_COST = 50.0        # EUR per window at the weekday office-hour rate
+                         # (placeholder -- calibrate against real O&M crew tariffs)
+OFFICE = (9, 18)         # office hours: start inclusive, end exclusive
+_hod = _h % 24           # hour of day
+_dow = _h // 24 % 7      # day of week (0 = Monday of week 0)
+_is_office = (_dow < 5) & (_hod >= OFFICE[0]) & (_hod < OFFICE[1])
+CREW_MULT = np.where(_is_office, 1.0, 2.0)  # off-hours / weekend: DOUBLE cost
+
+
+def crew_cost(action: Action) -> float:
+    """Crew cost of a window starting at absolute hour `action`
+    (weekday office rate, doubled on nights and weekends)."""
+    if action is None:
+        return 0.0
+    return CREW_COST * float(CREW_MULT[action])
+
 
 # ------------------------------------------------------------------ derived
 Action = int | None

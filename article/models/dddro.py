@@ -4,11 +4,12 @@ Single-week decision-dependent DRO. The ambiguity ball sits ONLY on the
 failure distribution (exogenous g/p scenarios enter via expectation, per the
 independence assumption in article.data):
 
-    min_a  E[downtime](a) + sup_{q in P(a)} E_q[loss],
+    min_a  E[downtime](a) + crew(a) + sup_{q in P(a)} E_q[loss],
     P(a) = { q : KL(q || p_hat(a)) <= rho },
 
-with p_hat(a) the decision-conditioned nominal hazard distribution. Inner
-max: exact exponential tilt (Donsker-Varadhan) + bisection; outer min:
+with p_hat(a) the decision-conditioned nominal hazard distribution. The crew
+premium (double off-hours) is deterministic and enters outside the ball.
+Inner max: exact exponential tilt (Donsker-Varadhan) + bisection; outer min:
 exact enumeration over ACTIONS.
 
 Interface: build() / solve() / solution() / run()
@@ -21,7 +22,7 @@ from dataclasses import dataclass, field
 import numpy as np
 
 from article.data import (ACTIONS, LOSSES, T, Solution, age_end, age_profile,
-                          downtime_e, hazard)
+                          crew_cost, downtime_e, hazard)
 
 NAME = "dddro"
 
@@ -94,7 +95,8 @@ def build(rho: float = 0.05) -> RobustProgram:
 
 def solve(model: RobustProgram) -> RobustProgram:
     model.costs = np.array([
-        downtime_e(a) + kl_ball_worst_case(nominal_probs(a), LOSSES, model.rho)[0]
+        downtime_e(a) + crew_cost(a)
+        + kl_ball_worst_case(nominal_probs(a), LOSSES, model.rho)[0]
         for a in ACTIONS
     ])
     model.best_action = ACTIONS[int(model.costs.argmin())]
@@ -103,7 +105,7 @@ def solve(model: RobustProgram) -> RobustProgram:
 
 def solution(model: RobustProgram) -> Solution:
     a = model.best_action
-    wc_loss = float(model.costs.min() - downtime_e(a))
+    wc_loss = float(model.costs.min() - downtime_e(a) - crew_cost(a))
     return Solution(
         action=a,
         objective=float(model.costs.min()),
@@ -113,6 +115,7 @@ def solution(model: RobustProgram) -> Solution:
             "rho": model.rho,
             "age_end": age_end(a, H=T),
             "downtime": downtime_e(a),
+            "crew": crew_cost(a),
             "failure_loss": wc_loss,
         },
     )

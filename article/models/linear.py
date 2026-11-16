@@ -3,7 +3,10 @@
 Nominal (risk-neutral) single-week MILP for the maintenance <-> failure
 interlock. Exogenous (g, p) scenarios enter through their expectation
 (scenario means, v_w / Lbar_w), which keeps the objective linear; failures
-are endogenous through the linear-in-age hazard.
+are endogenous through the linear-in-age hazard. The crew cost adds one more
+LINEAR term: CREW_COST * CREW_MULT[s] * z[s] (off-hours windows cost double).
+
+Objective: downtime + crew premium + expected failure loss.
 
 Interface: build() / solve() / solution() / run(rho ignored)
 """
@@ -12,7 +15,8 @@ from __future__ import annotations
 
 import pyomo.environ as pyo
 
-from article.data import A0, K, Lbar_w, LAM0, T, WINDOW, Solution, downtime_e, v_w
+from article.data import (A0, CREW_COST, CREW_MULT, K, Lbar_w, LAM0, T, WINDOW,
+                          Solution, crew_cost, downtime_e, v_w)
 
 NAME = "linear"
 
@@ -41,8 +45,9 @@ def build() -> pyo.ConcreteModel:
 
     def _loss(mm):
         downtime_cost = sum(v_w[t] * mm.y[t] for t in mm.T)
+        crew = sum(CREW_COST * float(CREW_MULT[s]) * mm.z[s] for s in mm.S)
         fail_risk = sum((LAM0 + K * mm.age[t]) * Lbar_w[t] for t in mm.T)
-        return downtime_cost + fail_risk
+        return downtime_cost + crew + fail_risk
     mdl.loss = pyo.Objective(rule=_loss, sense=pyo.minimize)
     return mdl
 
@@ -68,7 +73,8 @@ def solution(model: pyo.ConcreteModel) -> Solution:
             "windows": [start] if performed else [],
             "age_end": pyo.value(model.age[T - 1]),
             "downtime": dt,
-            "failure_loss": pyo.value(model.loss) - dt,
+            "crew": crew_cost(start),
+            "failure_loss": pyo.value(model.loss) - dt - crew_cost(start),
         },
     )
 

@@ -4,7 +4,8 @@ Four-stage (weekly) model. One optional maintenance window per week; the
 condition (age) carries over between weeks, so early maintenance lowers the
 hazard in later stages -- the interlock now spans stages. Exogenous (g, p)
 scenarios enter via expectation (independence from failures); failures stay
-endogenous via the linear hazard.
+endogenous via the linear hazard. Crew cost: windows outside weekday office
+hours cost DOUBLE (CREW_MULT), a per-window coefficient linear in z.
 
 rho = 0   -> HERE-AND-NOW MILP over all four weeks. With multiple possible
              resets the single-reset linearization of article.models.linear
@@ -34,8 +35,9 @@ from __future__ import annotations
 import numpy as np
 import pyomo.environ as pyo
 
-from article.data import (A0, K, Lbar, LAM0, T, T_TOT, WEEKS, WINDOW, Solution,
-                          age_profile_multi, downtime_e, hazard, remaining_losses, v)
+from article.data import (A0, CREW_COST, CREW_MULT, K, Lbar, LAM0, T, T_TOT,
+                          WEEKS, WINDOW, Solution, age_profile_multi, crew_cost,
+                          downtime_e, hazard, remaining_losses, v)
 from article.models.dddro import kl_ball_worst_case
 
 NAME = "multistage"
@@ -87,8 +89,10 @@ def build() -> pyo.ConcreteModel:
 
     def _loss(mm):
         downtime_cost = sum(v[t] * mm.y[t] for t in mm.Th)           # = E[downtime]
+        crew = sum(CREW_COST * float(CREW_MULT[w * T + s]) * mm.z[w, s]
+                   for w in mm.Wk for s in mm.Sw)
         fail_risk = sum((LAM0 + K * mm.age[t]) * Lbar[t] for t in mm.Th)
-        return downtime_cost + fail_risk
+        return downtime_cost + crew + fail_risk
     mdl.loss = pyo.Objective(rule=_loss, sense=pyo.minimize)
     return mdl
 
@@ -97,6 +101,7 @@ def solution(model: pyo.ConcreteModel) -> Solution:
     windows = sorted(w * T + s for w in model.Wk for s in model.Sw
                      if pyo.value(model.z[w, s]) > 0.5)
     dt = sum(downtime_e(s) for s in windows)
+    cw = sum(crew_cost(s) for s in windows)
     return Solution(
         action=windows[0] if windows else None,
         objective=pyo.value(model.loss),
@@ -106,15 +111,17 @@ def solution(model: pyo.ConcreteModel) -> Solution:
             "rho": 0.0,
             "age_end": float(pyo.value(model.age[T_TOT - 1])),
             "downtime": dt,
-            "failure_loss": pyo.value(model.loss) - dt,
+            "crew": cw,
+            "failure_loss": pyo.value(model.loss) - dt - cw,
         },
     )
 
 
 # =================================================================== rho > 0: rolling DD-DRO
-def _candidate_profits(windows: list[int], h0: int, rho: float
-                       ) -> list[tuple[float, int | None]]:
-    """Robust cost of every week-w candidate: maintain at s (local hour) or skip."""
+def _candidates(windows: list[int], h0: int, rho: float
+                ) -> list[tuple[float, int | None]]:
+    """Robust cost of every week-w candidate: maintain at s (local hour) or skip.
+    Includes downtime, crew premium and the KL worst-case failure loss."""
     rem_losses = remaining_losses(h0)
     candidates: list[tuple[float, int | None]] = []
     for s_loc in range(T - WINDOW + 1):
@@ -123,7 +130,7 @@ def _candidate_profits(windows: list[int], h0: int, rho: float
         lam = hazard(prof)
         probs = np.append(lam, max(1.0 - lam.sum(), 0.0))
         wc, _ = kl_ball_worst_case(probs, rem_losses, rho)
-        candidates.append((downtime_e(s_abs) + wc, s_abs))
+        candidates.append((downtime_e(s_abs) + crew_cost(s_abs) + wc, s_abs))
 
     # skip candidate
     prof = age_profile_multi(windows)[h0:]
@@ -139,14 +146,14 @@ def _rolling(rho: float) -> Solution:
     total_cost = 0.0
     for w in range(WEEKS):
         h0 = w * T
-        cost, best = min(_candidate_profits(windows, h0, rho),
-                         key=lambda c: c[0])
+        cost, best = min(_candidates(windows, h0, rho), key=lambda c: c[0])
         if best is not None:
             windows.append(best)
         total_cost += cost
 
     age_arr = age_profile_multi(windows)
     dt = sum(downtime_e(s) for s in windows)
+    cw = sum(crew_cost(s) for s in windows)
     return Solution(
         action=windows[0] if windows else None,
         objective=total_cost,
@@ -156,7 +163,8 @@ def _rolling(rho: float) -> Solution:
             "rho": rho,
             "age_end": float(age_arr[-1]),
             "downtime": dt,
-            "failure_loss": total_cost - dt,
+            "crew": cw,
+            "failure_loss": total_cost - dt - cw,
         },
     )
 
