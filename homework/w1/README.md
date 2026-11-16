@@ -17,17 +17,17 @@ $$
 $$
 \begin{align*}
 \mathbb{E}[ Q(x, d) ]
-    &= \int_{\psi} p_{\psi} (-q \cdot y - r \cdot z ) \; dy \\ 
+    &= \int_{\psi} p_{\psi} (-q \cdot y - r \cdot z ) \; dy \\
     &\therefore z \le x - y \\
     &= \int_{\psi} p_{\psi} (-q \cdot y - r \cdot (x - y) ) \; dy \\
-    &\therefore q > r 
-    
+    &\therefore q > r
+
     \begin{array}{ll}
         & \text{if } \psi \lt x, \; x - y = 0 \rightarrow y = x \\
         & \text{else, } \psi \ge x, \; y = \psi  \\
     \end{array} \\
 
-    & y^{\star} = \text{min}(x, \psi) \; 
+    & y^{\star} = \text{min}(x, \psi) \;
         \therefore z^{\star} = \text{max}(x - \psi, 0)
 
 

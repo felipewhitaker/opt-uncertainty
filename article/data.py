@@ -40,22 +40,20 @@ helpers   : age_profile, age_profile_multi, hazard, downtime_e, age_end
 container : Solution (uniform result type every model returns)
 """
 
-from __future__ import annotations
-
 from dataclasses import dataclass, field
 from typing import Any
 
 import numpy as np
 
 # ------------------------------------------------------------------ parameters
-T = 168          # one week in hours
-WEEKS = 4        # stages of the multistage model
+T = 168  # one week in hours
+WEEKS = 4  # stages of the multistage model
 T_TOT = WEEKS * T
-WINDOW = 4       # maintenance window length in hours
-OUTAGE = 24      # forced outage length after a failure, in hours
-A0 = 72          # hours since last maintenance at t = 0 (known initial state)
-LAM0 = 1e-4      # baseline hourly failure probability right after maintenance
-K = 1.5e-5       # hazard growth per hour of age: lambda_t = LAM0 + K * age_t
+WINDOW = 4  # maintenance window length in hours
+OUTAGE = 24  # forced outage length after a failure, in hours
+A0 = 72  # hours since last maintenance at t = 0 (known initial state)
+LAM0 = 1e-4  # baseline hourly failure probability right after maintenance
+K = 1.5e-5  # hazard growth per hour of age: lambda_t = LAM0 + K * age_t
 
 Action = int | None
 
@@ -65,42 +63,47 @@ _rng = np.random.default_rng(0)
 _h = np.arange(T_TOT)
 
 
-def synthetic_paths(rng: np.random.Generator, n: int = T_TOT) -> tuple[np.ndarray,
-                                                                      np.ndarray]:
+def synthetic_paths(
+    rng: np.random.Generator, n: int = T_TOT
+) -> tuple[np.ndarray, np.ndarray]:
     """Draw one fresh (generation, price) path from the SAME generative
     process as the module scenarios (used by the backtest simulator)."""
     h = np.arange(n)
     g_draw = np.clip(35 + 25 * np.sin(h / 12.0) + rng.normal(0, 8, n), 0, None)
-    p_draw = np.clip(1.5 + 1.0 * np.sin(h / 16.0 + 1.0) + rng.normal(0, 0.5, n),
-                     -0.5, None)
+    p_draw = np.clip(
+        1.5 + 1.0 * np.sin(h / 16.0 + 1.0) + rng.normal(0, 0.5, n), -0.5, None
+    )
     return g_draw, p_draw
 
 
 G = np.clip(35 + 25 * np.sin(_h / 12.0) + _rng.normal(0, 8, (N_SCEN, T_TOT)), 0, None)
-P = np.clip(1.5 + 1.0 * np.sin(_h / 16.0 + 1.0) + _rng.normal(0, 0.5, (N_SCEN, T_TOT)),
-            -0.5, None)
-V = G * P                                   # hourly value of production per scenario
-PI = np.full(N_SCEN, 1.0 / N_SCEN)          # scenario probabilities (uniform)
+P = np.clip(
+    1.5 + 1.0 * np.sin(_h / 16.0 + 1.0) + _rng.normal(0, 0.5, (N_SCEN, T_TOT)),
+    -0.5,
+    None,
+)
+V = G * P  # hourly value of production per scenario
+PI = np.full(N_SCEN, 1.0 / N_SCEN)  # scenario probabilities (uniform)
 
 # Expected (scenario-mean) series -- what here-and-now models and plots use.
 g = PI @ G
 p = PI @ P
 v = PI @ V
-v_w = v[:T]                                 # week-0 slice for single-week models
+v_w = v[:T]  # week-0 slice for single-week models
 
 # L_sc[sc, t] = value lost if a failure hits at hour t under scenario sc
 # (outage truncated at the horizon).
 _cs = np.hstack([np.zeros((N_SCEN, 1)), np.cumsum(V, axis=1)])
 _idx = np.minimum(np.arange(T_TOT) + OUTAGE, T_TOT)
 L_sc = _cs[:, _idx] - _cs[:, np.arange(T_TOT)]
-Lbar = PI @ L_sc                            # expected outage loss per failure hour
-Lbar_w = Lbar[:T]                           # week-0 slice for single-week models
+Lbar = PI @ L_sc  # expected outage loss per failure hour
+Lbar_w = Lbar[:T]  # week-0 slice for single-week models
 
 # ------------------------------------------------------------------ crew cost of maintenance
-CREW_COST = 150.0       # EUR per window at the weekday office-hour rate
-OFFICE = (9, 18)        # office hours: start inclusive, end exclusive
-_hod = _h % 24          # hour of day
-_dow = _h // 24 % 7     # day of week (0 = Monday of week 0)
+CREW_COST = 150.0  # EUR per window at the weekday office-hour rate
+OFFICE = (9, 18)  # office hours: start inclusive, end exclusive
+_hod = _h % 24  # hour of day
+_dow = _h // 24 % 7  # day of week (0 = Monday of week 0)
 _is_office = (_dow < 5) & (_hod >= OFFICE[0]) & (_hod < OFFICE[1])
 CREW_MULT = np.where(_is_office, 1.0, 2.0)  # off-hours / weekend: DOUBLE cost
 
@@ -115,7 +118,7 @@ def crew_cost(action: Action) -> float:
 
 # ------------------------------------------------------------------ derived
 ACTIONS: list[Action] = [None] + list(range(T - WINDOW + 1))
-LOSSES = np.append(Lbar_w, 0.0)             # week-0 scenarios: failure at t / none
+LOSSES = np.append(Lbar_w, 0.0)  # week-0 scenarios: failure at t / none
 
 
 def remaining_losses(h0: int) -> np.ndarray:
@@ -123,8 +126,9 @@ def remaining_losses(h0: int) -> np.ndarray:
     return np.append(Lbar[h0:], 0.0)
 
 
-def age_profile(action: Action, h0: int = 0, a0: float = A0,
-                H: int = T_TOT) -> np.ndarray:
+def age_profile(
+    action: Action, h0: int = 0, a0: float = A0, H: int = T_TOT
+) -> np.ndarray:
     """Age over hours h0..H-1 under a single window at absolute hour `action`
     (or no window): a0 + t - h0 before the window, t - s from s onward."""
     hours = np.arange(h0, H)
@@ -133,8 +137,7 @@ def age_profile(action: Action, h0: int = 0, a0: float = A0,
     return np.where(hours < action, a0 + hours - h0, hours - action)
 
 
-def age_profile_multi(windows: list[int], a0: float = A0,
-                      H: int = T_TOT) -> np.ndarray:
+def age_profile_multi(windows: list[int], a0: float = A0, H: int = T_TOT) -> np.ndarray:
     """Age over the whole horizon with resets at each window start."""
     hours = np.arange(H)
     age = a0 + hours.astype(float)
@@ -154,7 +157,7 @@ def downtime_e(action: Action) -> float:
     window falls on hours with negative net revenue (negative prices)."""
     if action is None:
         return 0.0
-    return float(PI @ V[:, action:action + WINDOW].sum(axis=1))
+    return float(PI @ V[:, action : action + WINDOW].sum(axis=1))
 
 
 def age_end(action: Action, a0: float = A0, H: int = T_TOT) -> float:
@@ -168,8 +171,9 @@ def age_end(action: Action, a0: float = A0, H: int = T_TOT) -> float:
 @dataclass
 class Solution:
     """Uniform result type returned by every model in article.models."""
-    action: Action                        # first maintenance start hour, None = skip
-    objective: float                      # model objective at the optimum (EUR)
+
+    action: Action  # first maintenance start hour, None = skip
+    objective: float  # model objective at the optimum (EUR)
     extras: dict[str, Any] = field(default_factory=dict)
 
     @property

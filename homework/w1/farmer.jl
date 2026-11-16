@@ -27,7 +27,7 @@ produce = [
 ]
 
 @constraint(m, Y + W .<= produce' .* X)
-@constraint(m, W[:,3] .<= 6000)
+@constraint(m, W[:, 3] .<= 6000)
 
 @objective(
     m,

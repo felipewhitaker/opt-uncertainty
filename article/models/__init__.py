@@ -15,8 +15,6 @@ as the KL ambiguity radius; multistage switches between a here-and-now MILP
 (rho = 0) and a rolling DD-DRO policy (rho > 0).
 """
 
-from __future__ import annotations
-
 import importlib
 
 MODELS = ("linear", "dddro", "multistage")
