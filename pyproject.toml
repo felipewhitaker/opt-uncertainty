@@ -1,0 +1,18 @@
+[project]
+name = "opt-uncertainty"
+version = "0.1.0"
+description = "Add your description here"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "highspy>=1.16.0",
+    "pandas>=3.1.1",
+    "pyomo>=6.10.1",
+    "seaborn>=0.13.2",
+]
+
+[dependency-groups]
+dev = [
+    "ruff>=0.17.5",
+    "ty>=0.0.104",
+]
