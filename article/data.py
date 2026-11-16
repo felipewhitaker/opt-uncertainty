@@ -1,16 +1,24 @@
 """article/data.py
 
-Shared data layer for ALL models: constants, seeded synthetic series, and
-the action-dependent quantities that both the linear MILP and the DD-DRO
-model need. Swap the series definitions for real forecast files without
-touching the models or the visualization.
+Shared data layer for ALL models.
+
+Exogenous uncertainty: N_SCEN iid scenarios of generation and price over the
+full multi-week horizon (fixed RNG). These are INDEPENDENT of failures: the
+failure process is estimated within the models from the endogenous hazard
+(condition/age), so (g, p) scenarios and failure scenarios factorize --
+
+    E[loss] = sum_t lambda_t(a) * E_sc[ L_sc[t] ],
+
+and the here-and-now models can simply use the scenario-mean series, staying
+linear. The DD-DRO ambiguity ball is placed ONLY on the failure distribution.
 
 Exports
 -------
-constants : T, WINDOW, OUTAGE, A0, LAM0, K
-series    : g (MW), p (EUR/MWh), v (= g*p, EUR/h), L (outage loss if failure at t)
-derived   : LOSSES (scenario losses incl. "no failure"), ACTIONS (candidates)
-helpers   : age_profile, hazard, downtime, age_end   (used by both models)
+constants : T, WEEKS, T_TOT, WINDOW, OUTAGE, A0, LAM0, K, N_SCEN, PI
+scenarios : G, P (N_SCEN x T_TOT), V = G*P, L_sc (outage loss per scenario)
+means     : g, p, v (= E[V]), v_w (week 0), Lbar (= E[L_sc]), Lbar_w (week 0)
+derived   : ACTIONS, LOSSES, Action
+helpers   : age_profile, age_profile_multi, hazard, downtime_e, age_end
 container : Solution (uniform result type every model returns)
 """
 
@@ -22,37 +30,69 @@ from typing import Any
 import numpy as np
 
 # ------------------------------------------------------------------ parameters
-T = 168        # horizon length in hours (one week)
-WINDOW = 4     # maintenance window length in hours
-OUTAGE = 24    # forced outage length after a failure, in hours
-A0 = 72        # hours since last maintenance at t = 0 (known initial state)
-LAM0 = 1e-4    # baseline hourly failure probability right after maintenance
-K = 2e-6       # hazard growth per hour of age: lambda_t = LAM0 + K * age_t
+T = 168          # one week in hours
+WEEKS = 4        # stages of the multistage model
+T_TOT = WEEKS * T
+WINDOW = 4       # maintenance window length in hours
+OUTAGE = 24      # forced outage length after a failure, in hours
+A0 = 72          # hours since last maintenance at t = 0 (known initial state)
+LAM0 = 1e-4      # baseline hourly failure probability right after maintenance
+K = 2e-6         # hazard growth per hour of age: lambda_t = LAM0 + K * age_t
 
-# ------------------------------------------------------------------ series
+# ------------------------------------------------------------------ (g, p) scenarios
+N_SCEN = 8
 _rng = np.random.default_rng(0)
-_hours = np.arange(T)
+_h = np.arange(T_TOT)
 
-g = np.clip(35 + 25 * np.sin(_hours / 12.0) + _rng.normal(0, 8, T), 0, None)
-p = np.clip(1.5 + 1.0 * np.sin(_hours / 16.0 + 1.0) + _rng.normal(0, 0.5, T), -0.5, None)
+G = np.clip(35 + 25 * np.sin(_h / 12.0) + _rng.normal(0, 8, (N_SCEN, T_TOT)), 0, None)
+P = np.clip(1.5 + 1.0 * np.sin(_h / 16.0 + 1.0) + _rng.normal(0, 0.5, (N_SCEN, T_TOT)),
+            -0.5, None)
+V = G * P                                   # hourly value of production per scenario
+PI = np.full(N_SCEN, 1.0 / N_SCEN)          # scenario probabilities (uniform)
 
-v = g * p                                                        # value, EUR per hour
-L = np.array([v[t:t + OUTAGE].sum() for t in range(T)])           # outage loss at t
+# Expected (scenario-mean) series -- what here-and-now models and plots use.
+g = PI @ G
+p = PI @ P
+v = PI @ V
+v_w = v[:T]                                 # week-0 slice for single-week models
+
+# L_sc[sc, t] = value lost if a failure hits at hour t under scenario sc
+# (outage truncated at the horizon).
+_cs = np.hstack([np.zeros((N_SCEN, 1)), np.cumsum(V, axis=1)])
+_idx = np.minimum(np.arange(T_TOT) + OUTAGE, T_TOT)
+L_sc = _cs[:, _idx] - _cs[:, np.arange(T_TOT)]
+Lbar = PI @ L_sc                            # expected outage loss per failure hour
+Lbar_w = Lbar[:T]                           # week-0 slice for single-week models
 
 # ------------------------------------------------------------------ derived
-ACTIONS: list[int | None] = [None] + list(range(T - WINDOW + 1))
-LOSSES = np.append(L, 0.0)     # scenarios: "failure at hour t" (t < T), "no failure"
-
 Action = int | None
+ACTIONS: list[Action] = [None] + list(range(T - WINDOW + 1))
+LOSSES = np.append(Lbar_w, 0.0)             # week-0 scenarios: failure at t / none
 
 
-def age_profile(action: Action) -> np.ndarray:
-    """age_t under action, same convention everywhere:
-    A0 + t before the window, t - s from a window starting at s onward."""
-    hours = np.arange(T)
+def remaining_losses(h0: int) -> np.ndarray:
+    """Expected outage-loss scenarios for failures at hours h0..T_TOT-1 (+'none')."""
+    return np.append(Lbar[h0:], 0.0)
+
+
+def age_profile(action: Action, h0: int = 0, a0: float = A0,
+                H: int = T_TOT) -> np.ndarray:
+    """Age over hours h0..H-1 under a single window at absolute hour `action`
+    (or no window): a0 + t - h0 before the window, t - s from s onward."""
+    hours = np.arange(h0, H)
     if action is None:
-        return A0 + hours
-    return np.where(hours < action, A0 + hours, hours - action)
+        return a0 + hours - h0
+    return np.where(hours < action, a0 + hours - h0, hours - action)
+
+
+def age_profile_multi(windows: list[int], a0: float = A0,
+                      H: int = T_TOT) -> np.ndarray:
+    """Age over the whole horizon with resets at each window start."""
+    hours = np.arange(H)
+    age = a0 + hours.astype(float)
+    for s in windows:
+        age = np.where(hours < s, age, hours - s)
+    return age
 
 
 def hazard(age: np.ndarray) -> np.ndarray:
@@ -60,21 +100,27 @@ def hazard(age: np.ndarray) -> np.ndarray:
     return np.minimum(LAM0 + K * age, 1.0)
 
 
-def downtime(action: Action) -> float:
-    """Production value lost inside the maintenance window."""
-    return 0.0 if action is None else float(v[action:action + WINDOW].sum())
+def downtime_e(action: Action) -> float:
+    """EXPECTED value of production lost inside a window starting at `action`
+    (absolute hour), averaged over the (g, p) scenarios. Negative only if the
+    window falls on hours with negative net revenue (negative prices)."""
+    if action is None:
+        return 0.0
+    return float(PI @ V[:, action:action + WINDOW].sum(axis=1))
 
 
-def age_end(action: Action) -> float:
-    """Equipment age (h) at the end of the week under action."""
-    return float(T - 1 - action) if action is not None else float(A0 + T - 1)
+def age_end(action: Action, a0: float = A0, H: int = T_TOT) -> float:
+    """Age at the end of horizon H under a single window at `action`."""
+    if action is not None:
+        return float(H - 1 - action)
+    return float(a0 + H - 1)
 
 
 # ------------------------------------------------------------------ result container
 @dataclass
 class Solution:
     """Uniform result type returned by every model in article.models."""
-    action: Action                        # maintenance start hour, None = skip
+    action: Action                        # first maintenance start hour, None = skip
     objective: float                      # model objective at the optimum (EUR)
     extras: dict[str, Any] = field(default_factory=dict)
 

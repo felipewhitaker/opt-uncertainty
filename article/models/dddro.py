@@ -1,19 +1,17 @@
 """article/models/dddro.py
 
-Decision-dependent DRO over the linear model's structure.
+Single-week decision-dependent DRO. The ambiguity ball sits ONLY on the
+failure distribution (exogenous g/p scenarios enter via expectation, per the
+independence assumption in article.data):
 
-    min_a  downtime(a) + sup_{q in P(a)} E_q[loss],
-    P(a) = { q : KL(q || p_hat(a)) <= rho }
+    min_a  E[downtime](a) + sup_{q in P(a)} E_q[loss],
+    P(a) = { q : KL(q || p_hat(a)) <= rho },
 
-p_hat(a) is the decision-conditioned nominal hazard distribution
-(lambda_t(a) = LAM0 + K * age_t(a)), so the ambiguity ball MOVES WITH the
-decision. The inner max has the exact exponential-tilt solution
-(Donsker-Varadhan): q_b ~ p_hat * exp(b * loss), bisect b so KL = rho;
-if rho reaches the costliest point mass, the sup is max loss. The outer
-min is exact enumeration over ACTIONS (a single 1-in-168 choice).
+with p_hat(a) the decision-conditioned nominal hazard distribution. Inner
+max: exact exponential tilt (Donsker-Varadhan) + bisection; outer min:
+exact enumeration over ACTIONS.
 
-Interface (identical to article.models.linear, only the internals differ):
-    build() / solve() / solution() / run()
+Interface: build() / solve() / solution() / run()
 """
 
 from __future__ import annotations
@@ -22,8 +20,8 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
-from article.data import (ACTIONS, LOSSES, Solution, age_end, age_profile,
-                          downtime, hazard)
+from article.data import (ACTIONS, LOSSES, T, Solution, age_end, age_profile,
+                          downtime_e, hazard)
 
 NAME = "dddro"
 
@@ -31,14 +29,19 @@ NAME = "dddro"
 # ------------------------------------------------- decision-conditioned nominal
 def nominal_probs(action) -> np.ndarray:
     """Nominal scenario distribution p_hat(a): the ball's center moves with a."""
-    lam = hazard(age_profile(action))
+    lam = hazard(age_profile(action, H=T))
     return np.append(lam, max(1.0 - lam.sum(), 0.0))
 
 
 # ------------------------------------------------- inner max over the KL ball
 def kl_ball_worst_case(probs: np.ndarray, losses: np.ndarray, rho: float,
                        ) -> tuple[float, np.ndarray]:
-    """sup_{q: KL(q||p) <= rho} E_q[losses]; returns (value, worst-case q)."""
+    """sup_{q: KL(q||p) <= rho} E_q[losses]; returns (value, worst-case q).
+
+    Worst case = exponential tilt q_b ~ p * exp(b*loss) with KL(q_b||p) = rho
+    (bisection; KL increasing in b); if rho swallows the costliest point mass,
+    the sup is max(loss) at that corner.
+    """
     p = probs / probs.sum()
     if rho <= 0.0:
         return float(p @ losses), p
@@ -75,7 +78,7 @@ def kl_ball_worst_case(probs: np.ndarray, losses: np.ndarray, rho: float,
     return float(q @ losses), q
 
 
-# ------------------------------------------------- "model" object, MILP-style lifecycle
+# ------------------------------------------------- MILP-style lifecycle
 @dataclass
 class RobustProgram:
     """Stand-in for the Pyomo model, exposed through the same lifecycle:
@@ -91,7 +94,7 @@ def build(rho: float = 0.05) -> RobustProgram:
 
 def solve(model: RobustProgram) -> RobustProgram:
     model.costs = np.array([
-        downtime(a) + kl_ball_worst_case(nominal_probs(a), LOSSES, model.rho)[0]
+        downtime_e(a) + kl_ball_worst_case(nominal_probs(a), LOSSES, model.rho)[0]
         for a in ACTIONS
     ])
     model.best_action = ACTIONS[int(model.costs.argmin())]
@@ -100,16 +103,17 @@ def solve(model: RobustProgram) -> RobustProgram:
 
 def solution(model: RobustProgram) -> Solution:
     a = model.best_action
-    wc_loss = float(model.costs.min() - downtime(a))
+    wc_loss = float(model.costs.min() - downtime_e(a))
     return Solution(
         action=a,
         objective=float(model.costs.min()),
         extras={
             "model": NAME,
+            "windows": [a] if a is not None else [],
             "rho": model.rho,
-            "age_end": age_end(a),
-            "downtime": downtime(a),
-            "worst_case_failure_loss": wc_loss,
+            "age_end": age_end(a, H=T),
+            "downtime": downtime_e(a),
+            "failure_loss": wc_loss,
         },
     )
 

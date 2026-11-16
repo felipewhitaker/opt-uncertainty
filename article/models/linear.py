@@ -1,24 +1,18 @@
 """article/models/linear.py
 
-Nominal (risk-neutral) MILP for the maintenance <-> failure interlock.
+Nominal (risk-neutral) single-week MILP for the maintenance <-> failure
+interlock. Exogenous (g, p) scenarios enter through their expectation
+(scenario means, v_w / Lbar_w), which keeps the objective linear; failures
+are endogenous through the linear-in-age hazard.
 
-  * One optional maintenance window of exactly WINDOW consecutive hours.
-  * Hazard grows linearly with age: lambda_t = LAM0 + K * a_t, reset by
-    maintenance; age is linear in the binary start variables, so the
-    expected loss is linear -> a small MILP.
-
-Interface (identical to article.models.dddro, only the internals differ):
-    build() / solve() / solution() / run()
-
-Note: run() accepts a `rho` argument for interface parity with dddro;
-it is ignored here because this model trusts the nominal hazard exactly.
+Interface: build() / solve() / solution() / run(rho ignored)
 """
 
 from __future__ import annotations
 
 import pyomo.environ as pyo
 
-from article.data import (A0, K, L, LAM0, T, WINDOW, Solution, downtime, v)
+from article.data import A0, K, Lbar_w, LAM0, T, WINDOW, Solution, downtime_e, v_w
 
 NAME = "linear"
 
@@ -33,7 +27,6 @@ def build() -> pyo.ConcreteModel:
     mdl.y = pyo.Var(mdl.T, bounds=(0, 1))            # hour t inside the window
     mdl.age = pyo.Var(mdl.T, domain=pyo.NonNegativeReals)
 
-    # Exactly one start iff maintenance is performed
     mdl.one_start = pyo.Constraint(expr=sum(mdl.z[s] for s in mdl.S) == mdl.do_maint)
 
     # Hour t occupied iff a window started in {t-WINDOW+1, ..., t}
@@ -41,16 +34,14 @@ def build() -> pyo.ConcreteModel:
         return mm.y[t] == sum(mm.z[s] for s in mm.S if t - WINDOW + 1 <= s <= t)
     mdl.occupied = pyo.Constraint(mdl.T, rule=_occupied)
 
-    # Age dynamics, exact linearization: a_t = A0 + t - sum_{s<=t} (A0+s) z_s
+    # Age dynamics, exact single-reset linearization: a_t = A0 + t - sum (A0+s) z_s
     def _age(mm, t):
         return mm.age[t] == A0 + t - sum((A0 + s) * mm.z[s] for s in mm.S if s <= t)
     mdl.age_rule = pyo.Constraint(mdl.T, rule=_age)
 
-    # Downtime cost + expected failure cost (a window-overlapping failure is
-    # slightly double counted; negligible at these hazard levels).
     def _loss(mm):
-        downtime_cost = sum(v[t] * mm.y[t] for t in mm.T)
-        fail_risk = sum((LAM0 + K * mm.age[t]) * L[t] for t in mm.T)
+        downtime_cost = sum(v_w[t] * mm.y[t] for t in mm.T)
+        fail_risk = sum((LAM0 + K * mm.age[t]) * Lbar_w[t] for t in mm.T)
         return downtime_cost + fail_risk
     mdl.loss = pyo.Objective(rule=_loss, sense=pyo.minimize)
     return mdl
@@ -68,14 +59,16 @@ def solution(model: pyo.ConcreteModel) -> Solution:
     performed = pyo.value(model.do_maint) > 0.5
     start = next((s for s in model.S if pyo.value(model.z[s]) > 0.5), None) \
         if performed else None
+    dt = downtime_e(start)
     return Solution(
         action=start,
         objective=pyo.value(model.loss),
         extras={
             "model": NAME,
+            "windows": [start] if performed else [],
             "age_end": pyo.value(model.age[T - 1]),
-            "downtime": downtime(start),
-            "expected_failure_loss": pyo.value(model.loss) - downtime(start),
+            "downtime": dt,
+            "failure_loss": pyo.value(model.loss) - dt,
         },
     )
 
