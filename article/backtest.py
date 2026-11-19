@@ -110,7 +110,7 @@ def run(rho: float = DEFAULT_RHO, nsim: int = 500, show: bool = True):
             )
         except ImportError:
             fig, ax = plt.subplots(figsize=(9, 5))
-            ax.boxplot(data, tick_label=names)
+            ax.boxplot(data, tick_label=names)  # ty: ignore[unknown-argument]
             ax.set_ylabel("Realized profit (EUR)")
         ax.set_title(f"Realized 4-week profit by policy ({nsim} sims, rho={rho})")
         ax.grid(alpha=0.3, axis="y")

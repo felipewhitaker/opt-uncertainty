@@ -88,7 +88,7 @@ def build() -> pyo.ConcreteModel:
 
     # Incremental age recursion, exact with big-M:
     #   maintenance hour -> age[t] = 0;  otherwise age[t] = age[t-1] + 1
-    mdl.age0 = pyo.Constraint(expr=mdl.age[0] == A0 * (1 - mdl.y[0]))
+    mdl.age0 = pyo.Constraint(expr=mdl.age[0] == A0 * (1 - mdl.y[0]))  # ty: ignore[not-subscriptable]
 
     def _age_up(mm, t):
         return mm.age[t] <= mm.age[t - 1] + 1
@@ -121,7 +121,10 @@ def build() -> pyo.ConcreteModel:
 
 def solution(model: pyo.ConcreteModel) -> Solution:
     windows = sorted(
-        w * T + s for w in model.Wk for s in model.Sw if pyo.value(model.z[w, s]) > 0.5
+        w * T + s
+        for w in model.Wk  # ty: ignore[not-iterable]
+        for s in model.Sw  # ty: ignore[not-iterable]
+        if pyo.value(model.z[w, s]) > 0.5  # ty: ignore[not-subscriptable]
     )
     dt = sum(downtime_e(s) for s in windows)
     cw = sum(crew_cost(s) for s in windows)
@@ -132,7 +135,7 @@ def solution(model: pyo.ConcreteModel) -> Solution:
             "model": NAME,
             "windows": windows,
             "rho": 0.0,
-            "age_end": float(pyo.value(model.age[T_TOT - 1])),
+            "age_end": float(pyo.value(model.age[T_TOT - 1])),  # ty: ignore[not-subscriptable]
             "downtime": dt,
             "crew": cw,
             "failure_loss": pyo.value(model.loss) - dt - cw,

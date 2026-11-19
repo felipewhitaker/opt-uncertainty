@@ -126,7 +126,7 @@ def plot_solution(
             color="red",
             fontsize=9,
             fontweight="bold",
-            arrowprops=dict(arrowstyle="->", color="red"),
+            arrowprops={"arrowstyle": "->", "color": "red"},
         )
 
     for f in failures:  # failure outages

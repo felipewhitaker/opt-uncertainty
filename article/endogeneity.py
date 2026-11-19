@@ -46,8 +46,7 @@ from contextlib import contextmanager
 
 import numpy as np
 
-import article.data as data
-from article.backtest import evaluate
+from article import data
 from article.data import Solution
 from article.models import get
 from article.reporting import ensure_dir, save_long
@@ -64,7 +63,7 @@ def planning_view(k_factor: float = 1.0, lam0: float | None = None):
     """
     saved = (data.LAM0, data.K)
     data.LAM0 = saved[0] if lam0 is None else float(lam0)
-    data.K = saved[1] * float(k_factor)
+    data.K = saved[1] * float(k_factor)  # ty: ignore[invalid-assignment]
     try:
         yield
     finally:
@@ -84,25 +83,33 @@ def build_views(mispec: tuple[float, ...], rho: float) -> dict[str, list[int]]:
     return out
 
 
-def run(rho: float = 0.0, nsim: int = 1000,
-        mispec: tuple[float, ...] = (0.1, 0.5, 2.0, 4.0),
-        show: bool = True, outdir: str | None = None):
+def run(
+    rho: float = 0.0,
+    nsim: int = 1000,
+    mispec: tuple[float, ...] = (0.1, 0.5, 2.0, 4.0),
+    show: bool = True,
+    outdir: str | None = None,
+):
     pol = build_views(mispec, rho)
-    results = evaluate(pol, nsim=nsim)          # true hazard, common RNG
+    results = evaluate(pol, nsim=nsim)  # true hazard, common RNG
 
     # ------------------------------------------------------------ report
     true_prof = results["true"]["profit"]
     scale = float(true_prof.mean() - results["exogenous"]["profit"].mean())
-    print(f"\nPrice of ignoring endogeneity: {nsim} paired simulations "
-          f"(planner = multistage, rho={rho})\n")
-    header = (f"{'view':<12} {'planned windows':<30} {'mean profit':>12} "
-              f"{'regret':>9} {'95% CI':>16} {'sig.':>5} {'share':>7} {'E[fails]':>9}")
+    print(
+        f"\nPrice of ignoring endogeneity: {nsim} paired simulations "
+        f"(planner = multistage, rho={rho})\n"
+    )
+    header = (
+        f"{'view':<12} {'planned windows':<30} {'mean profit':>12} "
+        f"{'regret':>9} {'95% CI':>16} {'sig.':>5} {'share':>7} {'E[fails]':>9}"
+    )
     print(header)
     print("-" * len(header))
     shares, regrets_by_name = {}, {}
     for name in pol:
         prof = results[name]["profit"]
-        diff = true_prof - prof                # PAIRED regret per simulation
+        diff = true_prof - prof  # PAIRED regret per simulation
         mean = float(diff.mean())
         ci = 1.96 * float(diff.std(ddof=1)) / np.sqrt(nsim)
         sig = "yes" if ci > 0 and mean - ci > 0 else ""
@@ -110,35 +117,48 @@ def run(rho: float = 0.0, nsim: int = 1000,
         regrets_by_name[name] = (mean, ci)
         wins = pol[name]
         wtxt = str(wins) if len(wins) <= 4 else str(wins[:2])[:-1] + ", ...]"
-        print(f"{name:<12} {wtxt:<30} {prof.mean():>12,.0f} {mean:>9,.0f} "
-              f"{'+/- %6.0f' % ci:>16} {sig:>5} {shares[name]:>6.0%} "
-              f"{results[name]['n_fail'].mean():>9.2f}")
-    print(f"\nachievable range (exogenous regret): {scale:,.0f} EUR = 100%; "
-          f"'share' expresses each view's regret on that scale.")
+        print(
+            f"{name:<12} {wtxt:<30} {prof.mean():>12,.0f} {mean:>9,.0f} "
+            f"{'+/- %6.0f' % ci:>16} {sig:>5} {shares[name]:>6.0%} "  # noqa: UP031
+            f"{results[name]['n_fail'].mean():>9.2f}"
+        )
+    print(
+        f"\nachievable range (exogenous regret): {scale:,.0f} EUR = 100%; "
+        f"'share' expresses each view's regret on that scale."
+    )
 
     # ------------------------------------------------------------ persist
     if outdir:
         ensure_dir(outdir)
         tag = f"rho{rho}_nsim{nsim}"
         long_rows = [
-            {"experiment": "endogeneity", "view": name, "sim": i,
-             "profit": float(results[name]["profit"][i]),
-             "n_fail": int(results[name]["n_fail"][i]),
-             "windows": ";".join(map(str, pol[name])),
-             "paired_regret_vs_true": float(true_prof[i] - results[name]["profit"][i]),
-             "rho": rho}
-            for name in results for i in range(nsim)
+            {
+                "experiment": "endogeneity",
+                "view": name,
+                "sim": i,
+                "profit": float(results[name]["profit"][i]),
+                "n_fail": int(results[name]["n_fail"][i]),
+                "windows": ";".join(map(str, pol[name])),
+                "paired_regret_vs_true": float(
+                    true_prof[i] - results[name]["profit"][i]
+                ),
+                "rho": rho,
+            }
+            for name in results
+            for i in range(nsim)
         ]
         save_long(f"{outdir}/endogeneity_long_{tag}.csv", long_rows)
         summary_rows = [
-            {"view": name,
-             "windows": ";".join(map(str, pol[name])),
-             "mean_profit": float(results[name]["profit"].mean()),
-             "mean_failures": float(results[name]["n_fail"].mean()),
-             "paired_regret_vs_true": regrets_by_name[name][0],
-             "ci95": regrets_by_name[name][1],
-             "share_of_exogenous": shares[name],
-             "rho": rho}
+            {
+                "view": name,
+                "windows": ";".join(map(str, pol[name])),
+                "mean_profit": float(results[name]["profit"].mean()),
+                "mean_failures": float(results[name]["n_fail"].mean()),
+                "paired_regret_vs_true": regrets_by_name[name][0],
+                "ci95": regrets_by_name[name][1],
+                "share_of_exogenous": shares[name],
+                "rho": rho,
+            }
             for name in pol
         ]
         save_long(f"{outdir}/endogeneity_summary_{tag}.csv", summary_rows)
@@ -147,6 +167,7 @@ def run(rho: float = 0.0, nsim: int = 1000,
     fig = None
     if show:
         import matplotlib.pyplot as plt
+
         names = list(pol)
         regrets = [regrets_by_name[n][0] for n in names]
         cis = [regrets_by_name[n][1] for n in names]
@@ -154,14 +175,22 @@ def run(rho: float = 0.0, nsim: int = 1000,
         names = [names[i] for i in order]
         regrets = [regrets[i] for i in order]
         cis = [cis[i] for i in order]
-        colors = ["tab:red" if n == "exogenous" else
-                  "tab:green" if n == "true" else "tab:grey" for n in names]
+        colors = [
+            "tab:red"
+            if n == "exogenous"
+            else "tab:green"
+            if n == "true"
+            else "tab:grey"
+            for n in names
+        ]
         fig, ax = plt.subplots(figsize=(9, 5))
         ax.bar(names, regrets, yerr=cis, capsize=4, color=colors)
         ax.axhline(0, color="black", lw=0.8)
         ax.set_ylabel("Paired regret vs. true view (EUR, 95% CI)")
-        ax.set_title("Price of planning under a mis-specified hazard\n"
-                     f"({nsim} paired simulations, rho={rho})")
+        ax.set_title(
+            "Price of planning under a mis-specified hazard\n"
+            f"({nsim} paired simulations, rho={rho})"
+        )
         ax.grid(alpha=0.3, axis="y")
         fig.tight_layout()
         plt.show()
@@ -172,10 +201,20 @@ if __name__ == "__main__":
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[1])
     ap.add_argument("--rho", type=float, default=0.0)
     ap.add_argument("--nsim", type=int, default=1000)
-    ap.add_argument("--mispec", type=float, nargs="*", default=(0.1, 0.5, 2.0, 4.0),
-                    help="K mis-specification factors m (K_plan = m * K_true)")
+    ap.add_argument(
+        "--mispec",
+        type=float,
+        nargs="*",
+        default=(0.1, 0.5, 2.0, 4.0),
+        help="K mis-specification factors m (K_plan = m * K_true)",
+    )
     ap.add_argument("--outdir", type=str, default=None)
     ap.add_argument("--no-show", action="store_true")
     args = ap.parse_args()
-    run(args.rho, args.nsim, tuple(args.mispec), outdir=args.outdir,
-        show=not args.no_show)
+    run(
+        args.rho,
+        args.nsim,
+        tuple(args.mispec),
+        outdir=args.outdir,
+        show=not args.no_show,
+    )

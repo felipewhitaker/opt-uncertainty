@@ -96,7 +96,7 @@ class RobustProgram:
     build() creates it, solve() populates it, solution() extracts a Solution."""
 
     rho: float
-    costs: np.ndarray = field(init=False, default=None)
+    costs: np.ndarray = field(init=False, default=None)  # ty: ignore[invalid-assignment]
     best_action: int | None = field(init=False, default=None)
 
 

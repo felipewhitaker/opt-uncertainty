@@ -41,7 +41,7 @@ def build() -> pyo.ConcreteModel:
     mdl.y = pyo.Var(mdl.T, bounds=(0, 1))  # hour t inside the window
     mdl.age = pyo.Var(mdl.T, domain=pyo.NonNegativeReals)
 
-    mdl.one_start = pyo.Constraint(expr=sum(mdl.z[s] for s in mdl.S) == mdl.do_maint)
+    mdl.one_start = pyo.Constraint(expr=sum(mdl.z[s] for s in mdl.S) == mdl.do_maint)  # ty: ignore[not-subscriptable, not-iterable]
 
     # Hour t occupied iff a window started in {t-WINDOW+1, ..., t}
     def _occupied(mm, t):
@@ -76,7 +76,7 @@ def solve(model: pyo.ConcreteModel):
 def solution(model: pyo.ConcreteModel) -> Solution:
     performed = pyo.value(model.do_maint) > 0.5
     start = (
-        next((s for s in model.S if pyo.value(model.z[s]) > 0.5), None)
+        next((s for s in model.S if pyo.value(model.z[s]) > 0.5), None)  # ty: ignore[not-iterable, not-subscriptable]
         if performed
         else None
     )
@@ -87,7 +87,7 @@ def solution(model: pyo.ConcreteModel) -> Solution:
         extras={
             "model": NAME,
             "windows": [start] if performed else [],
-            "age_end": pyo.value(model.age[T - 1]),
+            "age_end": pyo.value(model.age[T - 1]),  # ty: ignore[not-subscriptable]
             "downtime": dt,
             "crew": crew_cost(start),
             "failure_loss": pyo.value(model.loss) - dt - crew_cost(start),
