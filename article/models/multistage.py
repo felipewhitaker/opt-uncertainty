@@ -1,53 +1,107 @@
 """article/models/multistage.py
 
-Four-stage (weekly) model. Up to ONE maintenance window per week (WEEKS
-windows over the horizon); equipment age carries across weeks, so early
-maintenance lowers the hazard in later stages -- the interlock spans stages.
-Exogenous (g, p) scenarios enter via expectation (independent of failures);
-failures stay endogenous via the linear hazard. Crew cost is deterministic
-and doubled off-hours/weekends.
+The single planner module: one optimization problem, two regimes. At most
+ONE maintenance window per week over the WEEKS-week horizon; equipment age
+carries across weeks — window STARTS reset it, failures do NOT (a corrective
+repair restores function, not the preventive schedule) — so early
+maintenance lowers the hazard later: the interlock spans stages.
 
-rho = 0   -> HERE-AND-NOW MILP over all four weeks. With multiple possible
-             resets, the single-reset linearization of article.models.linear
-             no longer applies, so age uses an exact INCREMENTAL recursion
-             with big-M:
-                 maintenance hour -> age[t] = 0,
-                 otherwise        -> age[t] = age[t-1] + 1.
-             (Big-M must exceed the maximum reachable age; see BIG_M.)
-rho > 0   -> ROLLING DD-DRO (receding horizon): each week, every candidate
-             start (and skip) is evaluated against a KL ball around that
-             candidate's own hazard over the REMAINING horizon, assuming no
-             further maintenance afterwards (conservative). The best
-             candidate is committed, age is updated, the next stage repeats.
+AGE CONVENTION (aligned package-wide): a reset applies AT the window start
+hour; age then increments every hour, through the window too. MILP and
+rolling scoring share this convention exactly (matches age_profile_multi
+and the simulator).
 
-Why COMPOSE linear + dddro instead of inheriting from either: a jointly
-robust multistage program with endogenous ambiguity couples the inner max
-to the nonanticipativity constraints across stages -- no single MILP exists
-for rho > 0. The tractable decomposition is this composition: the linear
-here-and-now core for expectations (rho = 0), the one-stage DD-DRO adversary
-applied sequentially for robustness (rho > 0).
+rho = 0   -> NOMINAL (here-and-now) MILP. Scenarios enter via their mean,
+             failures via the linear hazard: the model the simulated world
+             implements, hence the risk-neutral benchmark. Exact big-M
+             incremental age recursion (BIG_M > max reachable age).
+rho > 0   -> ROBUST planner: coordinate refinement over plans. Sweep the
+             weeks; per week try every start slot and skip holding the
+             others fixed; score the COMPLETE plan with the JOINT DD-DRO
+             objective (one KL ball over scenarios x failures, see
+             _joint_ball); accept strict improvements only -> monotone
+             descent, guaranteed termination (max_sweeps guard). Starts
+             from the EMPTY plan (no warm start needed). At rho = 0 the
+             joint objective reduces EXACTLY to the MILP objective -- the
+             --check regression exploits this at the MILP's own solution
+             (coordinate descent may legitimately stop at a local optimum,
+             so the check compares OBJECTIVES at the MILP plan, not plans).
 
-NOTE on parameters: the MILP reads LAM0/K dynamically from article.data at
-build time (data.LAM0 / data.K); the rolling path reads them through
-data.hazard(). Both are deliberate, so article.endogeneity can plan under
-mis-specified hazard beliefs.
-
-Interface: build() / solve() / solution() / run(rho)
+Interface: build() / solve() / solution() / run(rho) / check_objective()
 """
-
-from __future__ import annotations
 
 import numpy as np
 import pyomo.environ as pyo
 
-import article.data as data
-from article.data import (A0, CREW_COST, CREW_MULT, Lbar, T, T_TOT, WEEKS,
-                          WINDOW, Solution, age_profile_multi, crew_cost,
-                          downtime_e, remaining_losses, v)
-from article.models.dddro import kl_ball_worst_case
+from article import data
+from article.data import A0
+from article.data import CREW_COST
+from article.data import CREW_MULT
+from article.data import PI
+from article.data import T_TOT
+from article.data import WEEKS
+from article.data import WINDOW
+from article.data import Solution
+from article.data import T
+from article.data import age_profile_multi
+from article.data import crew_cost
+from article.data import downtime_e
+from article.data import v
+from article.models.robust import kl_ball_worst_case
 
 NAME = "multistage"
-BIG_M = A0 + T_TOT + 1.0        # must exceed the maximum reachable age
+BIG_M = A0 + T_TOT + 1.0  # must exceed the maximum reachable age
+_EPS = 1e-9
+
+
+# =================================================================== joint ball
+def _joint_ball(windows: list[int]) -> tuple[np.ndarray, np.ndarray]:
+    """Nominal distribution and losses on the JOINT point set.
+
+    Points: (scenario i, failure at hour t) with prob pi_i * lambda_t and
+    loss downtime_i + L_sc[i, t]; plus ONE no-failure point PER SCENARIO
+    with prob pi_i * (1 - sum_t lambda_t) and loss downtime_i (the window
+    is paid whether or not a failure occurs).
+
+    The vector sums to 1 EXACTLY whenever sum_t lambda_t <= 1, and its
+    expectation is E_sc[downtime] + sum_t lambda_t * Lbar_t — exactly the
+    MILP objective minus crew, so the rho=0 reduction is exact. When a
+    plan's total hazard exceeds 1 (possible only for heavily degraded,
+    unmaintained equipment), the no-failure mass is clipped at 0 and the
+    vector is renormalized (documented approximation, same convention as
+    the earlier single-week DRO)."""
+    lam = data.hazard(age_profile_multi(windows))
+    dt = np.zeros(data.N_SCEN)  # per-scenario downtime
+    for s in windows:
+        dt += data.V[:, s : s + WINDOW].sum(axis=1)
+    resid = max(1.0 - float(lam.sum()), 0.0)
+    probs = np.concatenate([(np.outer(PI, lam)).ravel(), PI * resid])
+    losses = np.concatenate([(dt[:, None] + data.L_sc).ravel(), dt])
+    if resid == 0.0 and lam.sum() > 1.0:
+        probs = probs / probs.sum()  # documented approximation
+    return probs, losses
+
+
+def robust_plan_cost(windows: list[int], rho: float) -> float:
+    """JOINT DD-DRO plan objective: crew + worst case over the KL(rho) ball
+    around the joint scenario x failure distribution. At rho = 0 this
+    equals crew + E_sc[downtime] + sum_t lambda_t * Lbar_t = the MILP
+    objective exactly."""
+    cw = sum(crew_cost(s) for s in windows)
+    probs, losses = _joint_ball(windows)
+    wc, _ = kl_ball_worst_case(probs, losses, rho)
+    return cw + wc
+
+
+def check_objective() -> tuple[bool, float, float]:
+    """Regression: the joint scoring function at rho = 0 must reproduce the
+    MILP objective AT THE MILP'S OWN SOLUTION (exact reduction test)."""
+    mdl = build()
+    solve(mdl)
+    milp_obj = float(pyo.value(mdl.loss))
+    windows = sorted(w * T + s for w in mdl.Wk for s in mdl.Sw if pyo.value(mdl.z[w, s]) > 0.5)  # ty: ignore[not-iterable, not-subscriptable]
+    joint_obj = robust_plan_cost(windows, 0.0)
+    return abs(joint_obj - milp_obj) < 1e-6, milp_obj, joint_obj
 
 
 # =================================================================== rho = 0: MILP
@@ -55,55 +109,67 @@ def build() -> pyo.ConcreteModel:
     mdl = pyo.ConcreteModel()
     mdl.Th = pyo.RangeSet(0, T_TOT - 1)
     mdl.Wk = pyo.RangeSet(0, WEEKS - 1)
-    mdl.Sw = pyo.RangeSet(0, T - WINDOW)             # start slot within a week
+    mdl.Sw = pyo.RangeSet(0, T - WINDOW)
 
     mdl.do_maint = pyo.Var(mdl.Wk, domain=pyo.Binary)
     mdl.z = pyo.Var(mdl.Wk, mdl.Sw, domain=pyo.Binary)
     mdl.y = pyo.Var(mdl.Th, bounds=(0, 1))
     mdl.age = pyo.Var(mdl.Th, domain=pyo.NonNegativeReals)
 
-    # Exactly one start per week iff that week maintains (at most one window/week)
     def _one_per_week(mm, w):
         return sum(mm.z[w, s] for s in mm.Sw) == mm.do_maint[w]
+
     mdl.one_per_week = pyo.Constraint(mdl.Wk, rule=_one_per_week)
 
-    # Occupancy: hour t covered iff a window in its own week covers it
+    # Occupancy (downtime cost only; age resets key on STARTS below)
     def _occupied(mm, t):
         w, loc = t // T, t % T
-        return mm.y[t] == sum(mm.z[w, s] for s in mm.Sw
-                              if loc - WINDOW + 1 <= s <= loc)
+        return mm.y[t] == sum(mm.z[w, s] for s in mm.Sw if loc - WINDOW + 1 <= s <= loc)
+
     mdl.occupied = pyo.Constraint(mdl.Th, rule=_occupied)
 
-    # Incremental age recursion, exact with big-M:
-    #   maintenance hour -> age[t] = 0;  otherwise age[t] = age[t-1] + 1
-    mdl.age0 = pyo.Constraint(expr=mdl.age[0] == A0 * (1 - mdl.y[0]))
+    def _start(mm, t):
+        w, loc = divmod(t, T)
+        return mm.z[w, loc] if loc <= T - WINDOW else 0.0
+
+    # Exact incremental age recursion, reset AT the window-start hour:
+    #   age[t] = 0 at a start; else age[t] = age[t-1] + 1 (through windows)
+    mdl.age0 = pyo.Constraint(expr=mdl.age[0] == A0 * (1 - _start(mdl, 0)))  # ty: ignore[not-subscriptable]
 
     def _age_up(mm, t):
         return mm.age[t] <= mm.age[t - 1] + 1
+
     mdl.age_up = pyo.Constraint(pyo.RangeSet(1, T_TOT - 1), rule=_age_up)
 
     def _age_reset_lo(mm, t):
-        return mm.age[t] >= mm.age[t - 1] + 1 - BIG_M * mm.y[t]
+        return mm.age[t] >= mm.age[t - 1] + 1 - BIG_M * _start(mm, t)
+
     mdl.age_reset_lo = pyo.Constraint(pyo.RangeSet(1, T_TOT - 1), rule=_age_reset_lo)
 
     def _age_reset_hi(mm, t):
-        return mm.age[t] <= BIG_M * (1 - mm.y[t])
+        return mm.age[t] <= BIG_M * (1 - _start(mm, t))
+
     mdl.age_reset_hi = pyo.Constraint(pyo.RangeSet(1, T_TOT - 1), rule=_age_reset_hi)
 
     def _loss(mm):
-        downtime_cost = sum(v[t] * mm.y[t] for t in mm.Th)           # = E[downtime]
-        crew = sum(CREW_COST * float(CREW_MULT[w * T + s]) * mm.z[w, s]
-                   for w in mm.Wk for s in mm.Sw)
-        fail_risk = sum((data.LAM0 + data.K * mm.age[t]) * data.Lbar[t]
-                        for t in mm.Th)
+        downtime_cost = sum(v[t] * mm.y[t] for t in mm.Th)
+        crew = sum(
+            CREW_COST * float(CREW_MULT[w * T + s]) * mm.z[w, s] for w in mm.Wk for s in mm.Sw
+        )
+        fail_risk = sum((data.LAM0 + data.K * mm.age[t]) * data.Lbar[t] for t in mm.Th)
         return downtime_cost + crew + fail_risk
+
     mdl.loss = pyo.Objective(rule=_loss, sense=pyo.minimize)
     return mdl
 
 
 def solution(model: pyo.ConcreteModel) -> Solution:
-    windows = sorted(w * T + s for w in model.Wk for s in model.Sw
-                     if pyo.value(model.z[w, s]) > 0.5)
+    windows = sorted(
+        w * T + s
+        for w in model.Wk  # ty: ignore[not-iterable]
+        for s in model.Sw  # ty: ignore[not-iterable]
+        if pyo.value(model.z[w, s]) > 0.5  # ty: ignore[not-subscriptable]
+    )
     dt = sum(downtime_e(s) for s in windows)
     cw = sum(crew_cost(s) for s in windows)
     return Solution(
@@ -113,7 +179,7 @@ def solution(model: pyo.ConcreteModel) -> Solution:
             "model": NAME,
             "windows": windows,
             "rho": 0.0,
-            "age_end": float(pyo.value(model.age[T_TOT - 1])),
+            "age_end": float(pyo.value(model.age[T_TOT - 1])),  # ty: ignore[not-subscriptable]
             "downtime": dt,
             "crew": cw,
             "failure_loss": pyo.value(model.loss) - dt - cw,
@@ -121,47 +187,53 @@ def solution(model: pyo.ConcreteModel) -> Solution:
     )
 
 
-# =================================================================== rho > 0: rolling DD-DRO
-def _candidates(windows: list[int], h0: int, rho: float
-                ) -> list[tuple[float, int | None]]:
-    """Robust cost of every week-w candidate: maintain at s (local hour) or skip.
-    Cost = expected downtime + crew premium + KL worst-case failure loss over
-    the remaining horizon (adversary assumes no further maintenance)."""
-    rem_losses = remaining_losses(h0)
-    candidates: list[tuple[float, int | None]] = []
-    for s_loc in range(T - WINDOW + 1):
-        s_abs = h0 + s_loc
-        prof = age_profile_multi(windows + [s_abs])[h0:]
-        lam = data.hazard(prof)
-        probs = np.append(lam, max(1.0 - lam.sum(), 0.0))
-        wc, _ = kl_ball_worst_case(probs, rem_losses, rho)
-        candidates.append((downtime_e(s_abs) + crew_cost(s_abs) + wc, s_abs))
-
-    # skip candidate
-    prof = age_profile_multi(windows)[h0:]
-    lam = data.hazard(prof)
-    probs = np.append(lam, max(1.0 - lam.sum(), 0.0))
-    wc, _ = kl_ball_worst_case(probs, rem_losses, rho)
-    candidates.append((wc, None))
-    return candidates
+def solve(model: pyo.ConcreteModel):
+    for name in ("appsi_highs", "highs", "cbc", "glpk"):
+        opt = pyo.SolverFactory(name)
+        if opt.available(exception_flag=False):
+            return opt.solve(model)
+    raise RuntimeError("No MILP solver found (easiest: pip install highspy)")
 
 
-def _rolling(rho: float) -> Solution:
-    windows: list[int] = []
-    total_cost = 0.0
-    for w in range(WEEKS):
-        h0 = w * T
-        cost, best = min(_candidates(windows, h0, rho), key=lambda c: c[0])
-        if best is not None:
-            windows.append(best)
-        total_cost += cost
+# =================================================================== rho > 0: robust planner
+def _refine(windows: list[int], rho: float, max_sweeps: int = 3) -> tuple[list[int], float]:
+    """Coordinate refinement to a plan fixed point: sweep the weeks; per
+    week try every start slot and skip holding the others fixed; accept
+    STRICT improvements only (> eps) -> monotone descent, guaranteed
+    termination; max_sweeps guards near-ties."""
+    windows = sorted(windows)
+    cur = robust_plan_cost(windows, rho)
+    for _ in range(max_sweeps):
+        improved = False
+        for w in range(WEEKS):
+            others = [s for s in windows if s // T != w]
+            best_slot, best_cost = None, robust_plan_cost(sorted(others), rho)
+            for s_loc in range(T - WINDOW + 1):
+                cand = sorted(others + [w * T + s_loc])
+                cost = robust_plan_cost(cand, rho)
+                if cost < best_cost - _EPS:
+                    best_slot, best_cost = s_loc, cost
+            if best_slot is not None:
+                windows = sorted(others + [w * T + best_slot])
+                cur = best_cost
+                improved = True
+        if not improved:
+            break
+    return windows, cur
 
+
+def run(rho: float = 0.0) -> Solution:
+    if rho <= _EPS:
+        mdl = build()
+        solve(mdl)
+        return solution(mdl)
+    windows, cost = _refine([], rho)
     age_arr = age_profile_multi(windows)
     dt = sum(downtime_e(s) for s in windows)
     cw = sum(crew_cost(s) for s in windows)
     return Solution(
         action=windows[0] if windows else None,
-        objective=total_cost,
+        objective=cost,
         extras={
             "model": NAME,
             "windows": windows,
@@ -169,27 +241,14 @@ def _rolling(rho: float) -> Solution:
             "age_end": float(age_arr[-1]),
             "downtime": dt,
             "crew": cw,
-            "failure_loss": total_cost - dt - cw,
+            "failure_loss": cost - dt - cw,
         },
     )
-
-
-# =================================================================== interface
-def solve(model: pyo.ConcreteModel):
-    from article.models.linear import solve as solve_milp
-    return solve_milp(model)
-
-
-def run(rho: float = 0.0) -> Solution:
-    if rho == 0.0:
-        mdl = build()
-        solve(mdl)
-        return solution(mdl)
-    return _rolling(rho)
 
 
 if __name__ == "__main__":
     for rho in (0.0, 0.05):
         sol = run(rho)
-        print(f"[{NAME}] rho={rho}: windows={sol.extras['windows']}  "
-              f"objective: {sol.objective:,.0f} EUR")
+        print(
+            f"[{NAME}] rho={rho}: windows={sol.extras['windows']}  objective: {sol.objective:,.0f}"
+        )

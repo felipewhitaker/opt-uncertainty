@@ -1,21 +1,18 @@
 [project]
-name = "opt-uncertainty"
+name = "article"
 version = "0.1.0"
-description = "Add your description here"
-readme = "README.md"
-requires-python = ">=3.11"
+description = "Maintenance scheduling with a decision-dependent failure hazard"
+requires-python = ">=3.10"
 dependencies = [
-    "highspy>=1.16.0",
-    "pandas>=3.1.1",
-    "pyomo>=6.10.1",
-    "seaborn>=0.13.2",
+    "numpy>=1.26",
+    "pyomo>=6.6",
+    "requests>=2.34.2",
 ]
 
-[dependency-groups]
-dev = [
-    "ruff>=0.17.5",
-    "ty>=0.0.104",
-]
+[project.optional-dependencies]
+viz = ["matplotlib", "seaborn", "pandas"]
+milp = ["highspy"]  # easiest way to satisfy linear.solve
+dev = ["ruff>=0.6", "ty"]
 
 [build-system]
 requires = ["hatchling"]
@@ -23,3 +20,19 @@ build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
 packages = ["article"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "UP", "B", "SIM", "C4"]
+
+[tool.ruff.lint.isort]
+force-single-line = true
+
+[tool.ty.src]
+include = ["article"]
+
+[tool.ty.environment]
+python-version = "3.10"
