@@ -79,11 +79,6 @@ def main(argv=None) -> None:
               f"dddro(rho=0) -> action {dd.action}, obj {dd.objective:,.2f}  "
               f"[{verdict}]\n")
 
-    if args.backtest:
-        from article.backtest import run as run_backtest
-        run_backtest(rho=args.rho, nsim=args.nsim, show=show, outdir=args.outdir)
-        return
-
     mod = get(args.model)
     sol = mod.run(rho=args.rho)
     _report(sol)
