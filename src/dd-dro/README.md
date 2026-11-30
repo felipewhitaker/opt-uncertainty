@@ -1,0 +1,3 @@
+# Newsvendor DD-DRO
+
+A primary example of decision-dependent distributionally robust optimization (DD-DRO) is the joint pricing and stocking problem for a newsvendor, where product demand is uncertain and directly influenced by the selling price chosen by the decision-maker.  In this setting, the ambiguity set of possible demand distributions is defined as a function of the price, requiring the model to optimize for the worst-case distribution within a decision-dependent radius
