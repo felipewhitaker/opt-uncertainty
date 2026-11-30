@@ -49,14 +49,26 @@ from typing import Any
 import numpy as np
 import pyomo.environ as pyo
 
-import article.data as data
-from article.data import (A0, CREW_COST, CREW_MULT, T, T_TOT, WEEKS, WINDOW,
-                          Solution, age_profile_multi, crew_cost, downtime_e,
-                          remaining_losses, v)
+from article import data
+from article.data import (
+    A0,
+    CREW_COST,
+    CREW_MULT,
+    T_TOT,
+    WEEKS,
+    WINDOW,
+    Solution,
+    T,
+    age_profile_multi,
+    crew_cost,
+    downtime_e,
+    remaining_losses,
+    v,
+)
 from article.models.dddro import kl_ball_worst_case
 
 NAME = "multistage"
-BIG_M = A0 + T_TOT + 1.0        # must exceed the maximum reachable age
+BIG_M = A0 + T_TOT + 1.0  # must exceed the maximum reachable age
 
 
 # =================================================================== rho = 0: MILP
@@ -74,7 +86,7 @@ def build() -> pyo.ConcreteModel:
     mdl = pyo.ConcreteModel()
     mdl.Th = pyo.RangeSet(0, T_TOT - 1)
     mdl.Wk = pyo.RangeSet(0, WEEKS - 1)
-    mdl.Sw = pyo.RangeSet(0, T - WINDOW)             # start slot within a week
+    mdl.Sw = pyo.RangeSet(0, T - WINDOW)  # start slot within a week
 
     mdl.do_maint = pyo.Var(mdl.Wk, domain=pyo.Binary)
     mdl.z = pyo.Var(mdl.Wk, mdl.Sw, domain=pyo.Binary)
@@ -84,38 +96,45 @@ def build() -> pyo.ConcreteModel:
     # Exactly one start per week iff that week maintains (at most one window/week)
     def _one_per_week(mm, w):
         return sum(mm.z[w, s] for s in mm.Sw) == mm.do_maint[w]
+
     mdl.one_per_week = pyo.Constraint(mdl.Wk, rule=_one_per_week)
 
     # Occupancy: hour t covered iff a window in its own week covers it
     def _occupied(mm, t):
         w, loc = t // T, t % T
-        return mm.y[t] == sum(mm.z[w, s] for s in mm.Sw
-                              if loc - WINDOW + 1 <= s <= loc)
+        return mm.y[t] == sum(mm.z[w, s] for s in mm.Sw if loc - WINDOW + 1 <= s <= loc)
+
     mdl.occupied = pyo.Constraint(mdl.Th, rule=_occupied)
 
     # Incremental age recursion, exact with big-M:
     #   maintenance hour -> age[t] = 0;  otherwise age[t] = age[t-1] + 1
-    mdl.age0 = pyo.Constraint(expr=mdl.age[0] == A0 * (1 - mdl.y[0]))
+    mdl.age0 = pyo.Constraint(expr=mdl.age[0] == A0 * (1 - mdl.y[0]))  # ty: ignore[not-subscriptable]
 
     def _age_up(mm, t):
         return mm.age[t] <= mm.age[t - 1] + 1
+
     mdl.age_up = pyo.Constraint(pyo.RangeSet(1, T_TOT - 1), rule=_age_up)
 
     def _age_reset_lo(mm, t):
         return mm.age[t] >= mm.age[t - 1] + 1 - BIG_M * mm.y[t]
+
     mdl.age_reset_lo = pyo.Constraint(pyo.RangeSet(1, T_TOT - 1), rule=_age_reset_lo)
 
     def _age_reset_hi(mm, t):
         return mm.age[t] <= BIG_M * (1 - mm.y[t])
+
     mdl.age_reset_hi = pyo.Constraint(pyo.RangeSet(1, T_TOT - 1), rule=_age_reset_hi)
 
     def _loss(mm):
-        downtime_cost = sum(v[t] * mm.y[t] for t in mm.Th)           # = E[downtime]
-        crew = sum(CREW_COST * float(CREW_MULT[w * T + s]) * mm.z[w, s]
-                   for w in mm.Wk for s in mm.Sw)
-        fail_risk = sum((data.LAM0 + data.K * mm.age[t]) * data.Lbar[t]
-                        for t in mm.Th)
+        downtime_cost = sum(v[t] * mm.y[t] for t in mm.Th)  # = E[downtime]
+        crew = sum(
+            CREW_COST * float(CREW_MULT[w * T + s]) * mm.z[w, s]
+            for w in mm.Wk
+            for s in mm.Sw
+        )
+        fail_risk = sum((data.LAM0 + data.K * mm.age[t]) * data.Lbar[t] for t in mm.Th)
         return downtime_cost + crew + fail_risk
+
     mdl.loss = pyo.Objective(rule=_loss, sense=pyo.minimize)
     return mdl
 
@@ -130,8 +149,12 @@ def solution(model: pyo.ConcreteModel) -> Solution:
         extras["downtime" / "crew" / "failure_loss"]  -- EUR components
         extras["rho"]     -- 0.0 (MILP path)
     """
-    windows = sorted(w * T + s for w in model.Wk for s in model.Sw
-                     if pyo.value(model.z[w, s]) > 0.5)
+    windows = sorted(
+        w * T + s
+        for w in model.Wk  # ty: ignore[not-iterable]
+        for s in model.Sw  # ty: ignore[not-iterable]
+        if pyo.value(model.z[w, s]) > 0.5  # ty: ignore[not-subscriptable]
+    )
     dt = sum(downtime_e(s) for s in windows)
     cw = sum(crew_cost(s) for s in windows)
     return Solution(
@@ -141,7 +164,7 @@ def solution(model: pyo.ConcreteModel) -> Solution:
             "model": NAME,
             "windows": windows,
             "rho": 0.0,
-            "age_end": float(pyo.value(model.age[T_TOT - 1])),
+            "age_end": float(pyo.value(model.age[T_TOT - 1])),  # ty: ignore[not-subscriptable]
             "downtime": dt,
             "crew": cw,
             "failure_loss": pyo.value(model.loss) - dt - cw,
@@ -150,8 +173,9 @@ def solution(model: pyo.ConcreteModel) -> Solution:
 
 
 # =================================================================== rho > 0: rolling DD-DRO
-def _candidates(windows: list[int], h0: int, rho: float
-                ) -> list[tuple[float, int | None]]:
+def _candidates(
+    windows: list[int], h0: int, rho: float
+) -> list[tuple[float, int | None]]:
     """Robust cost (EUR) of every week-w candidate: maintain at local start s
     (absolute hour s_abs = h0 + s) or skip. Cost = expected downtime (EUR) +
     crew premium (EUR) + KL worst-case failure loss (EUR) over the REMAINING
@@ -216,6 +240,7 @@ def solve(model: pyo.ConcreteModel) -> Any:
     article.models.linear.solve (same solver-discovery loop -- reuse, not
     duplication). Returns the solver results object, INFORMATIONAL ONLY."""
     from article.models.linear import solve as solve_milp
+
     return solve_milp(model)
 
 
@@ -233,5 +258,7 @@ def run(rho: float = 0.0) -> Solution:
 if __name__ == "__main__":
     for rho in (0.0, 0.05):
         sol = run(rho)
-        print(f"[{NAME}] rho={rho}: windows={sol.extras['windows']}  "
-              f"objective: {sol.objective:,.0f} EUR")
+        print(
+            f"[{NAME}] rho={rho}: windows={sol.extras['windows']}  "
+            f"objective: {sol.objective:,.0f} EUR"
+        )

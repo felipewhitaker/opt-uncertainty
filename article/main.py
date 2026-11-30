@@ -34,7 +34,7 @@ from pathlib import Path
 
 import numpy as np
 
-import article.data as data
+from article import data
 from article.models import MODELS, get
 from article.simulate import simulate_realization
 from article.visualization import plot_solution
@@ -45,11 +45,12 @@ def _describe(sol) -> str:
     """Human-readable one-liner for a Solution: model, windows, objective."""
     wins = sol.extras.get("windows", [])
     rho = sol.extras.get("rho")
-    act = (f"{len(wins)} window(s) at hours {wins}" if wins
-           else "skip maintenance")
+    act = f"{len(wins)} window(s) at hours {wins}" if wins else "skip maintenance"
     tail = f" (rho={rho})" if rho is not None else ""
-    return (f"[{sol.extras.get('model', '?')}] {act} — "
-            f"objective {sol.objective:,.0f} EUR{tail}")
+    return (
+        f"[{sol.extras.get('model', '?')}] {act} — "
+        f"objective {sol.objective:,.0f} EUR{tail}"
+    )
 
 
 def _report(payload: dict, outdir: Path, stem: str) -> None:
@@ -74,9 +75,11 @@ def backtest(nsims: int, seed: int = 0) -> dict:
             r = simulate_realization(windows, rng)
             profits.append(r["profit"])
             fails.append(len(r["failures"]))
-        out[name] = {"profit": np.array(profits),
-                     "n_failures": np.array(fails),
-                     "windows": np.array(windows)}
+        out[name] = {
+            "profit": np.array(profits),
+            "n_failures": np.array(fails),
+            "windows": np.array(windows),
+        }
     return out
 
 
@@ -98,40 +101,62 @@ def endogeneity(nsims: int, mispec: float | None, seed: int = 0) -> dict:
     results = {}
     try:
         if mispec is not None:
-            data.K = k_true * mispec
+            data.K = k_true * mispec  # ty: ignore[invalid-assignment]
         for name in MODELS:
             sol = get(name).run(args_rho_default(name))
             windows = sol.extras.get("windows", [])
             # restore TRUE hazard before evaluating the policy
             data.K = k_true
             rng = np.random.default_rng(seed)
-            profits = [simulate_realization(windows, rng)["profit"]
-                       for _ in range(nsims)]
-            results[name] = {"profit": np.array(profits),
-                             "windows": np.array(windows)}
+            profits = [
+                simulate_realization(windows, rng)["profit"] for _ in range(nsims)
+            ]
+            results[name] = {"profit": np.array(profits), "windows": np.array(windows)}
     finally:
-        data.K = k_true          # never leak the mis-specification
+        data.K = k_true  # never leak the mis-specification
     return results
 
 
 # ------------------------------------------------------------------ CLI
 def main(argv: list[str] | None = None) -> None:
-    p = argparse.ArgumentParser(description=__doc__.splitlines()[1] or
-                                "Article models & experiments")
-    p.add_argument("--model", choices=list(MODELS), default="linear",
-                   help="which formulation to run (single-model mode)")
-    p.add_argument("--rho", type=float, default=None,
-                   help="KL radius; per-model meaning -- see module docstring")
-    p.add_argument("--backtest", action="store_true",
-                   help="evaluate every model's policy on fresh realizations")
-    p.add_argument("--endogeneity", action="store_true",
-                   help="plan under a mis-specified hazard belief")
-    p.add_argument("--mispec", type=float, default=None,
-                   help="scale on data.K used by the PLANNER (truth restored "
-                        "for simulation)")
+    p = argparse.ArgumentParser(
+        description=__doc__.splitlines()[1] or "Article models & experiments"
+    )
+    p.add_argument(
+        "--model",
+        choices=list(MODELS),
+        default="linear",
+        help="which formulation to run (single-model mode)",
+    )
+    p.add_argument(
+        "--rho",
+        type=float,
+        default=None,
+        help="KL radius; per-model meaning -- see module docstring",
+    )
+    p.add_argument(
+        "--backtest",
+        action="store_true",
+        help="evaluate every model's policy on fresh realizations",
+    )
+    p.add_argument(
+        "--endogeneity",
+        action="store_true",
+        help="plan under a mis-specified hazard belief",
+    )
+    p.add_argument(
+        "--mispec",
+        type=float,
+        default=None,
+        help="scale on data.K used by the PLANNER (truth restored for simulation)",
+    )
     p.add_argument("--nsim", type=int, default=1000)
-    p.add_argument("--outdir", type=Path, default=None,
-                   help="directory for persisted experiment results")
+    p.add_argument(
+        "--outdir",
+        type=Path,
+        default=None,
+        help="directory for persisted experiment results",
+    )
     p.add_argument("--seed", type=int, default=0)
     p.add_argument("--no-plot", action="store_true")
     a = p.parse_args(argv)

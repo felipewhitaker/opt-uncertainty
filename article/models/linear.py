@@ -43,9 +43,19 @@ from typing import Any
 
 import pyomo.environ as pyo
 
-import article.data as data
-from article.data import (A0, CREW_COST, CREW_MULT, T, WINDOW, Action,
-                          Solution, crew_cost, downtime_e, v_w)
+from article import data
+from article.data import (
+    A0,
+    CREW_COST,
+    CREW_MULT,
+    WINDOW,
+    Action,
+    Solution,
+    T,
+    crew_cost,
+    downtime_e,
+    v_w,
+)
 
 NAME = "linear"
 
@@ -65,32 +75,34 @@ def build() -> pyo.ConcreteModel:
     """
     mdl = pyo.ConcreteModel()
     mdl.T = pyo.RangeSet(0, T - 1)
-    mdl.S = pyo.RangeSet(0, T - WINDOW)              # admissible start hours
+    mdl.S = pyo.RangeSet(0, T - WINDOW)  # admissible start hours
 
-    mdl.do_maint = pyo.Var(domain=pyo.Binary)        # maintenance performed?
-    mdl.z = pyo.Var(mdl.S, domain=pyo.Binary)        # z[s]=1: window starts at s
-    mdl.y = pyo.Var(mdl.T, bounds=(0, 1))            # hour t inside the window
+    mdl.do_maint = pyo.Var(domain=pyo.Binary)  # maintenance performed?
+    mdl.z = pyo.Var(mdl.S, domain=pyo.Binary)  # z[s]=1: window starts at s
+    mdl.y = pyo.Var(mdl.T, bounds=(0, 1))  # hour t inside the window
     mdl.age = pyo.Var(mdl.T, domain=pyo.NonNegativeReals)
 
     # Exactly one start iff maintenance is performed
-    mdl.one_start = pyo.Constraint(expr=sum(mdl.z[s] for s in mdl.S) == mdl.do_maint)
+    mdl.one_start = pyo.Constraint(expr=sum(mdl.z[s] for s in mdl.S) == mdl.do_maint)  # ty: ignore[not-subscriptable, not-iterable]
 
     # Hour t occupied iff a window started in {t-WINDOW+1, ..., t}
     def _occupied(mm, t):
         return mm.y[t] == sum(mm.z[s] for s in mm.S if t - WINDOW + 1 <= s <= t)
+
     mdl.occupied = pyo.Constraint(mdl.T, rule=_occupied)
 
     # Exact single-reset linearization (*) -- see module docstring
     def _age(mm, t):
         return mm.age[t] == A0 + t - sum((A0 + s) * mm.z[s] for s in mm.S if s <= t)
+
     mdl.age_rule = pyo.Constraint(mdl.T, rule=_age)
 
     def _loss(mm):
         downtime_cost = sum(v_w[t] * mm.y[t] for t in mm.T)
         crew = sum(CREW_COST * float(CREW_MULT[s]) * mm.z[s] for s in mm.S)
-        fail_risk = sum((data.LAM0 + data.K * mm.age[t]) * data.Lbar_w[t]
-                        for t in mm.T)
+        fail_risk = sum((data.LAM0 + data.K * mm.age[t]) * data.Lbar_w[t] for t in mm.T)
         return downtime_cost + crew + fail_risk
+
     mdl.loss = pyo.Objective(rule=_loss, sense=pyo.minimize)
     return mdl
 
@@ -118,8 +130,18 @@ def solution(model: pyo.ConcreteModel) -> Solution:
         extras["downtime" / "crew" / "failure_loss"]  -- EUR components
     """
     performed = pyo.value(model.do_maint) > 0.5
-    start: Action = next((s for s in model.S if pyo.value(model.z[s]) > 0.5), None) \
-        if performed else None
+    start: Action = (
+        next(
+            (
+                s
+                for s in model.S  # ty: ignore[not-iterable]
+                if pyo.value(model.z[s]) > 0.5  # ty: ignore[not-subscriptable]
+            ),
+            None,
+        )
+        if performed
+        else None
+    )
     dt = downtime_e(start)
     cw = crew_cost(start)
     return Solution(
@@ -128,7 +150,7 @@ def solution(model: pyo.ConcreteModel) -> Solution:
         extras={
             "model": NAME,
             "windows": [start] if performed else [],
-            "age_end": float(pyo.value(model.age[T - 1])),
+            "age_end": float(pyo.value(model.age[T - 1])),  # ty: ignore[not-subscriptable]
             "downtime": dt,
             "crew": cw,
             "failure_loss": pyo.value(model.loss) - dt - cw,

@@ -31,8 +31,18 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
-from article.data import (ACTIONS, LOSSES, T, Action, Solution, age_end,
-                          age_profile, crew_cost, downtime_e, hazard)
+from article.data import (
+    ACTIONS,
+    LOSSES,
+    Action,
+    Solution,
+    T,
+    age_end,
+    age_profile,
+    crew_cost,
+    downtime_e,
+    hazard,
+)
 
 NAME = "dddro"
 
@@ -49,8 +59,11 @@ def nominal_probs(action: Action) -> np.ndarray:
 
 
 # ------------------------------------------------- inner max over the KL ball
-def kl_ball_worst_case(probs: np.ndarray, losses: np.ndarray, rho: float,
-                       ) -> tuple[float, np.ndarray]:
+def kl_ball_worst_case(
+    probs: np.ndarray,
+    losses: np.ndarray,
+    rho: float,
+) -> tuple[float, np.ndarray]:
     """sup_{q: KL(q||p) <= rho} E_q[losses]; returns (value (EUR), worst-case q).
 
     probs:  nominal distribution (normalized internally); losses: EUR per
@@ -67,19 +80,19 @@ def kl_ball_worst_case(probs: np.ndarray, losses: np.ndarray, rho: float,
 
     m = losses.max()
 
-    def logZ(b):                                  # log E_p exp(b*loss)
+    def logZ(b):  # log E_p exp(b*loss)
         return b * m + np.log(np.sum(p * np.exp(b * (losses - m))))
 
-    def val(b):                                   # E_{q_b}[loss]
+    def val(b):  # E_{q_b}[loss]
         w = p * np.exp(b * (losses - m))
         w /= w.sum()
         return float(w @ losses)
 
-    def kl(b):                                    # KL(q_b || p), increasing in b
+    def kl(b):  # KL(q_b || p), increasing in b
         return b * val(b) - logZ(b)
 
-    kmax = -np.log(p[losses.argmax()])            # KL of the corner point mass
-    if rho >= kmax:                               # ball swallows the corner
+    kmax = -np.log(p[losses.argmax()])  # KL of the corner point mass
+    if rho >= kmax:  # ball swallows the corner
         q = np.zeros_like(p)
         q[losses.argmax()] = 1.0
         return m, q
@@ -106,6 +119,7 @@ class RobustProgram:
         costs        -- after solve(): robust cost per action (EUR)
         best_action  -- after solve(): argmin action (start hour or None)
     """
+
     rho: float
     costs: np.ndarray | None = field(init=False, default=None)
     best_action: Action | None = field(init=False, default=None)
@@ -122,11 +136,14 @@ def solve(model: RobustProgram) -> RobustProgram:
     expected downtime + crew + KL-ball worst-case failure loss. Populates
     model.costs and model.best_action and RETURNS THE MODEL ITSELF
     (informational; the seam contract is solution(model))."""
-    model.costs = np.array([
-        downtime_e(a) + crew_cost(a)
-        + kl_ball_worst_case(nominal_probs(a), LOSSES, model.rho)[0]
-        for a in ACTIONS
-    ])
+    model.costs = np.array(
+        [
+            downtime_e(a)
+            + crew_cost(a)
+            + kl_ball_worst_case(nominal_probs(a), LOSSES, model.rho)[0]
+            for a in ACTIONS
+        ]
+    )
     model.best_action = ACTIONS[int(model.costs.argmin())]
     return model
 
@@ -136,10 +153,10 @@ def solution(model: RobustProgram) -> Solution:
     article.data.Solution (same fields/units as models.linear.solution;
     extras["rho"] carries the radius used)."""
     a = model.best_action
-    wc_loss = float(model.costs.min() - downtime_e(a) - crew_cost(a))
+    wc_loss = float(model.costs.min() - downtime_e(a) - crew_cost(a))  # ty: ignore[missing-union-attribute]
     return Solution(
         action=a,
-        objective=float(model.costs.min()),
+        objective=float(model.costs.min()),  # ty: ignore[missing-union-attribute]
         extras={
             "model": NAME,
             "windows": [a] if a is not None else [],
@@ -161,5 +178,7 @@ def run(rho: float = 0.05) -> Solution:
 
 if __name__ == "__main__":
     sol = run()
-    print(f"[{NAME}] action: {sol.action}  objective: {sol.objective:,.0f} EUR  "
-          f"(rho={sol.extras['rho']})")
+    print(
+        f"[{NAME}] action: {sol.action}  objective: {sol.objective:,.0f} EUR  "
+        f"(rho={sol.extras['rho']})"
+    )
