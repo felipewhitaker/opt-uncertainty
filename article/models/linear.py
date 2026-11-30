@@ -21,8 +21,7 @@ Costs    : expected production value lost inside the window (downtime,
            + expected failure loss sum_t lambda_t * Lbar_w[t].
 
 NOTE on parameters: LAM0 and K are read DYNAMICALLY from article.data at
-build time (data.LAM0 / data.K), not copied at import. This is deliberate:
-article.endogeneity patches them to plan under mis-specified hazard beliefs.
+build time (data.LAM0 / data.K), not copied at import.
 
 Interface (identical across article.models.*):
     build() / solve() / solution() / run(rho ignored for parity)

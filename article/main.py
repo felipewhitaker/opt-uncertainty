@@ -84,12 +84,6 @@ def main(argv=None) -> None:
         run_backtest(rho=args.rho, nsim=args.nsim, show=show, outdir=args.outdir)
         return
 
-    if args.endogeneity:
-        from article.endogeneity import run as run_endog
-        run_endog(rho=args.rho, nsim=args.nsim, mispec=tuple(args.mispec),
-                  show=show, outdir=args.outdir)
-        return
-
     mod = get(args.model)
     sol = mod.run(rho=args.rho)
     _report(sol)
