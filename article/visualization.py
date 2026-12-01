@@ -272,3 +272,47 @@ def plot_rho_distributions(
     if show:
         plt.show()
     return fig
+
+def plot_backtest(results: dict, show: bool = True):
+    """Visualize main.py's backtest payload {model: {'profit': ndarray(EUR,
+    per sim), 'n_failures': ndarray, 'windows': ndarray, 'yardstick': float}}.
+
+    Panels (one row per model, shared x-scale):
+      1. histogram of realized profit (EUR) over the nsim simulations,
+         with the model's nominal yardstick marked (dashed line) -- the
+         yardstick is the EXPECTED cost of the policy, so the simulated
+         profit distribution should center near minus-yardstick (+ noise
+         from the fresh (g, p) draws);
+      2. histogram of the number of failures per realization.
+
+    Contract: consumes only the keys above; tolerant to missing
+    'yardstick'. Returns the figure; shown unless show=False.
+    """
+    import matplotlib.pyplot as plt
+
+    names = list(results.keys())
+    fig, axes = plt.subplots(len(names), 2,
+                             figsize=(12, 3.0 * max(len(names), 1)),
+                             squeeze=False)
+    for i, name in enumerate(names):
+        r = results[name]
+        axes[i][0].hist(r["profit"], bins=40, color="tab:blue", alpha=0.75)
+        if "yardstick" in r:
+            axes[i][0].axvline(-r["yardstick"], color="crimson", ls="--", lw=1.2,
+                               label=f"nominal yardstick {-r['yardstick']:,.0f} EUR")
+            axes[i][0].legend(fontsize=8)
+        axes[i][0].set_ylabel(f"{name}\n(sims)")
+        axes[i][0].grid(alpha=0.3)
+        axes[i][1].hist(r["n_failures"], bins=np.arange(-0.5, WEEKS + 1.5),
+                        color="darkorange", alpha=0.75)
+        axes[i][1].set_ylabel("(sims)")
+        axes[i][1].grid(alpha=0.3)
+    axes[0][0].set_title("Realized profit (EUR)")
+    axes[0][1].set_title("Failures per realization")
+    for ax in axes[-1]:
+        ax.set_xlabel("EUR" if ax is axes[-1][0] else "count")
+    fig.tight_layout()
+    if show:
+        plt.show()
+    return fig
+

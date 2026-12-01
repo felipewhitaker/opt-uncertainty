@@ -136,6 +136,9 @@ def main(argv: list[str] | None = None) -> None:
                   f"yardstick {r['yardstick']:,.0f} EUR")
         if a.outdir:
             _report(res, a.outdir, f"backtest_n{a.nsim}")
+        if not a.no_plot:
+            from article.visualization import plot_backtest
+            plot_backtest(res)
         return
 
     rho = a.rho if a.rho is not None else _default_rho(a.model)

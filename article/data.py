@@ -81,7 +81,7 @@ Action = int | None
 
 
 # ------------------------------------------------------------------ (g, p) scenarios
-N_SCEN = 8
+N_SCEN = 16
 _rng = np.random.default_rng(0)
 _h = np.arange(T_TOT)
 
@@ -104,9 +104,9 @@ def synthetic_paths(
     return g_draw, p_draw
 
 
-G = np.clip(35 + 25 * np.sin(_h / 12.0) + _rng.normal(0, 8, (N_SCEN, T_TOT)), 0, None)
+G = np.clip(35 + 25 * np.sin(_h / 12.0) + _rng.normal(0, 12, (N_SCEN, T_TOT)), 0, None)
 P = np.clip(
-    1.5 + 1.0 * np.sin(_h / 16.0 + 1.0) + _rng.normal(0, 0.5, (N_SCEN, T_TOT)),
+    1.5 + 1.0 * np.sin(_h / 16.0 + 1.0) + _rng.normal(0, 4, (N_SCEN, T_TOT)),
     -0.5,
     None,
 )
