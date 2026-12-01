@@ -316,3 +316,73 @@ def plot_backtest(results: dict, show: bool = True):
         plt.show()
     return fig
 
+
+def plot_rho_tilt(action: Action | None = None,
+                  rhos: tuple[float, ...] = (0.0, 0.05, 0.2, 0.5, 1.5),
+                  show: bool = True):
+    """How the KL radius rho tilts the failure distribution for a FIXED
+    action (default: skip). Two panels:
+
+      Left : P(failure hour | failure) over week 0 -- black dashed nominal
+             p_hat(a), colored lines worst-case q(rho), color/alpha coded
+             growing in rho. Conditional because the 'no failure' mass
+             (>= 0.9) would otherwise flatten everything.
+      Right: the implied multiplicative tilt weight exp(b*loss) per hour,
+             shown against LOSSES (grey). This is the adversary's shape:
+             hours where it exceeds 1 gain mass, hours below 1 lose it.
+             rho=0 is omitted here (weight == 1 identically).
+
+    Contract: reads only models.dddro.kl_ball_worst_case / nominal_probs
+    and data.LOSSES. Returns the figure.
+    """
+    import matplotlib.pyplot as plt
+    from article.models.dddro import kl_ball_worst_case, nominal_probs
+
+    p = nominal_probs(action)                 # length T+1, last cell = no failure
+    ell = LOSSES                              # EUR per outcome
+    hours = np.arange(T)
+
+    fig, (ax_q, ax_w) = plt.subplots(1, 2, figsize=(14, 4.5))
+
+    # ---- left: nominal vs tilted conditional failure-hour distributions
+    cond = p[:T] / p[:T].sum()
+    ax_q.plot(hours, cond, color="black", ls="--", lw=1.3, label=r"nominal $\hat p$")
+    for rho in rhos:
+        _, q = kl_ball_worst_case(p, ell, float(rho))
+        qc = q[:T] / q[:T].sum()
+        frac = 0.0 if rho == rhos[-1] else (rho - rhos[0]) / max(rhos[-1] - rhos[0], 1e-9)
+        ax_q.plot(hours, qc, lw=1.0,
+                  color=plt.cm.viridis(frac), alpha=0.5 + 0.5 * frac,
+                  label=rf"$\rho={rho:g}$")
+    if action is not None:
+        ax_q.axvspan(action, action + WINDOW - 1, color="grey", alpha=0.25, zorder=0)
+    ax_q.set_xlabel("Failure hour (week 0)")
+    ax_q.set_ylabel("P(failure hour | failure)")
+    ax_q.set_title(f"Worst-case tilt of the failure distribution"
+                   f"{' (skip)' if action is None else f', action={action}'}")
+    ax_q.legend(fontsize=8)
+    ax_q.grid(alpha=0.3)
+
+    # ---- right: the exponential weights behind each q
+    ax_w.plot(hours, ell[:T], color="grey", lw=0.8, ls=":",
+              label="loss profile (EUR)")
+    for rho in rhos:
+        if rho <= 0.0:
+            continue
+        _, q = kl_ball_worst_case(p, ell, float(rho))
+        with np.errstate(divide="ignore", invalid="ignore"):
+            w = np.where(p[:T] > 0, q[:T] / p[:T], np.nan)   # = exp(b*ell)/Z
+        frac = (rho - rhos[1]) / max(rhos[-1] - rhos[1], 1e-9)
+        ax_w.plot(hours, w, lw=1.0, color=plt.cm.viridis(frac),
+                  alpha=0.5 + 0.5 * frac, label=rf"$\rho={rho:g}$")
+    ax_w.axhline(1.0, color="black", lw=0.8, ls="--")
+    ax_w.set_xlabel("Failure hour (week 0)")
+    ax_w.set_ylabel("tilt weight  $q/\hat p$  (x1 = unchanged)")
+    ax_w.set_title(r"The adversary's exponential tilt $\exp(b\,\ell)$")
+    ax_w.legend(fontsize=8)
+    ax_w.grid(alpha=0.3)
+
+    fig.tight_layout()
+    if show:
+        plt.show()
+    return fig
