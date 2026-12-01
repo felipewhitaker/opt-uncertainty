@@ -4,10 +4,8 @@ Shared data layer for ALL models. This module is not a container object: it
 is MODULE-LEVEL STATE -- constants and scenario arrays computed at import
 time from a FIXED RNG (seed 0). Two consequences, deliberate:
   * models read LAM0 / K dynamically (data.LAM0, data.hazard), so an
-    experimenter can re-calibrate and rebuild WITHOUT restarting -- this is
-    what lets article.endogeneity plan under mis-specified hazard beliefs;
-  * a caller may NOT hold two dataset variants concurrently, and may NOT
-    assume the scenario arrays are regenerated per call.
+    experimenter can re-calibrate the hazard and rebuild WITHOUT restarting
+    or touching model code;
 
 THE DATA SEAM (invariant for every consumer):
   hour convention : absolute hour 0 = Monday 00:00 of week 0;
@@ -57,7 +55,7 @@ crew      : CREW_COST, OFFICE, CREW_MULT (T_TOT vector), crew_cost()
 scenarios : G, P (N_SCEN x T_TOT), V = G*P, L_sc (outage loss per scenario)
 means     : g, p, v (= E[V]), v_w (week 0), Lbar (= E[L_sc]), Lbar_w (week 0)
 generative: synthetic_paths(rng) -- draw fresh (g, p) realizations (backtest)
-derived   : ACTIONS, LOSSES, Action, remaining_losses()
+derived   : ACTIONS, LOSSES, Action, remaining_losses(), nominal_cost()
 helpers   : age_profile, age_profile_multi, hazard, downtime_e, age_end
 container : Solution (uniform result type every model returns)
 """
@@ -210,6 +208,36 @@ def age_end(action: Action, a0: float = A0, H: int = T_TOT) -> float:
     if action is not None:
         return float(H - 1 - action)
     return float(a0 + H - 1)
+
+def nominal_cost(windows: list[int], h0: int = 0, H: int = T_TOT) -> float:
+    """COMMON REPORTING YARDSTICK (EUR): nominal expected cost of a FIXED
+    policy (list of absolute window-start hours) over hours h0..H-1:
+
+        E[cost] = sum_s downtime_e(s) + sum_s crew_cost(s)
+                  + sum_t lambda_t(age_profile_multi(windows)) * Lbar[t],
+
+    i.e. the same nominal expectation functional the here-and-now MILPs
+    minimize -- evaluated, never optimized. Use it to compare the POLICIES
+    different models choose on one metric. Do NOT use it to rank robustness
+    premiums: dddro / rolling-DD-DRO objectives are robust values and are
+    deliberately incomparable to it.
+
+    Windows must lie within [h0, H - WINDOW] (an end-of-slice window would
+    spill past H in downtime_e).
+
+    Identities at the current calibration (good sanity checks):
+      * nominal_cost(windows, H=T_TOT) reproduces the multistage rho=0
+        objective for ITS optimal windows;
+      * nominal_cost([s], H=T) reproduces the linear objective.
+    One systematic difference: hazard() clips lambda at 1, the MILPs do not
+    -- irrelevant at current K, revisit if K grows.
+    """
+    wins = [s for s in windows if h0 <= s < H - WINDOW + 1]
+    dt = sum(downtime_e(s) for s in wins)
+    cw = sum(crew_cost(s) for s in wins)
+    lam = hazard(age_profile_multi(wins, H=H))
+    fail = float((lam * Lbar[h0:H]).sum())
+    return dt + cw + fail
 
 
 # ------------------------------------------------------------------ result container
