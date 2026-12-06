@@ -98,9 +98,13 @@ def synthetic_paths(
     """
     h = np.arange(n)
     # replace the two noise terms:
-    g_draw = np.clip(35 + 25 * np.sin(h / 12.0) + rng.normal(0, 8 * noise_scale, n), 0, None)
+    g_draw = np.clip(
+        35 + 25 * np.sin(h / 12.0) + rng.normal(0, 8 * noise_scale, n), 0, None
+    )
     p_draw = np.clip(
-        1.5 + 1.0 * np.sin(h / 16.0 + 1.0) + rng.normal(0, 0.5 * noise_scale, n), -0.5, None
+        1.5 + 1.0 * np.sin(h / 16.0 + 1.0) + rng.normal(0, 0.5 * noise_scale, n),
+        -0.5,
+        None,
     )
     return g_draw, p_draw
 
@@ -209,6 +213,7 @@ def age_end(action: Action, a0: float = A0, H: int = T_TOT) -> float:
     if action is not None:
         return float(H - 1 - action)
     return float(a0 + H - 1)
+
 
 def nominal_cost(windows: list[int], h0: int = 0, H: int = T_TOT) -> float:
     """COMMON REPORTING YARDSTICK (EUR): nominal expected cost of a FIXED

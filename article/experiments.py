@@ -70,7 +70,7 @@ def evaluate(
     """
     backup = (data.LAM0, data.K)
     if truth is not None:
-        data.LAM0, data.K = truth
+        data.LAM0, data.K = truth  # ty: ignore[invalid-assignment]
     try:
         profits = np.empty(nsims)
         fails = np.empty(nsims, dtype=int)
@@ -115,7 +115,7 @@ def validate(outdir: Path) -> dict:
     lin = plan("linear", 0.0)
     dd0 = plan("dddro", 0.0)
     enum = {a: nominal_cost([] if a is None else [a], H=data.T) for a in ACTIONS}
-    best_a = min(enum, key=enum.get)  # type: ignore[arg-type]
+    best_a = min(enum, key=enum.get)  # ty: ignore[no-matching-overload]
     ms = plan("multistage", 0.0)
     out = {
         "enum_best_action": best_a,
@@ -128,15 +128,15 @@ def validate(outdir: Path) -> dict:
         "dddro_rho0_enum_gap": abs(dd0.objective - enum[dd0.action]),
         "multistage_windows": ms.extras["windows"],
         "multistage_objective": ms.objective,
-        "multistage_identity_gap": abs(ms.objective - nominal_cost(ms.extras["windows"])),
+        "multistage_identity_gap": abs(
+            ms.objective - nominal_cost(ms.extras["windows"])
+        ),
     }
-    np.savez(outdir / "validate.npz", **out)
+    np.savez(outdir / "validate.npz", **out)  # ty: ignore[invalid-argument-type]
     return out
 
 
-def sweep_single(
-    outdir: Path, rhos: tuple[float, ...], nsims: int, seed: int
-) -> dict:
+def sweep_single(outdir: Path, rhos: tuple[float, ...], nsims: int, seed: int) -> dict:
     """Single-week rho sweep, in-sample: policy planned per rho, evaluated on
     fresh full-horizon realizations under the nominal truth."""
     lin = plan("linear", 0.0)
@@ -145,8 +145,9 @@ def sweep_single(
             "window": lin.action,
             "robust_value": lin.objective,
             "yardstick_full": nominal_cost(lin.extras["windows"]),
-            **stats(evaluate(lin.extras["windows"], nsims,
-                             np.random.default_rng(seed))[0]),
+            **stats(
+                evaluate(lin.extras["windows"], nsims, np.random.default_rng(seed))[0]
+            ),
         }
     }
     for rho in rhos:
@@ -190,7 +191,7 @@ def misspec(
                                   (recorded under the BELIEF hazard).
     """
     out: dict = {}
-    raw: dict[str, np.ndarray] = {}       # NEW: accumulate raw arrays
+    raw: dict[str, np.ndarray] = {}  # NEW: accumulate raw arrays
     policies_used: dict[str, list[int]] = {}  # NEW: record the policies
     for fam, rhos in (("sw", rhos_sw), ("ms", rhos_ms)):
         name = "dddro" if fam == "sw" else "multistage"
@@ -212,7 +213,8 @@ def misspec(
                 raw[f"profit_{fam}_{_slug_rho(rho)}_{_slug_mult(m)}"] = profits
                 raw[f"fail_{fam}_{_slug_rho(rho)}_{_slug_mult(m)}"] = fails
                 out[f"{fam}_{_slug_rho(rho)}_{_slug_mult(m)}"] = {
-                    "truth_mult": m, "rho": rho,
+                    "truth_mult": m,
+                    "rho": rho,
                     "n_failures_mean": float(fails.mean()),
                     **stats(profits),
                 }
@@ -227,21 +229,35 @@ def misspec(
                 # Paired CI: re-run the two cells sharing one rng for exact
                 # common random numbers within the bootstrap.
                 rng = np.random.default_rng(seed)
-                pa, _ = evaluate(policies[rho].extras["windows"], nsims, rng,
-                                 truth=(data.LAM0, data.K * m))
-                pb, _ = evaluate(policies[base_rho].extras["windows"], nsims, rng,
-                                 truth=(data.LAM0, data.K * m))
-                out[f"{fam}_{_slug_rho(rho)}_{_slug_mult(m)}_vs_base"] = median_delta_ci(pa, pb)
-    np.savez(outdir / "misspec.npz", mults=np.array(mults),
-             rhos_sw=np.array(rhos_sw), rhos_ms=np.array(rhos_ms))
-    np.savez(outdir / "misspec_full.npz", **raw)          # NEW
-    (outdir / "policies.json").write_text(                 # NEW
-        json.dumps(policies_used, indent=2)
+                pa, _ = evaluate(
+                    policies[rho].extras["windows"],
+                    nsims,
+                    rng,
+                    truth=(data.LAM0, data.K * m),
+                )
+                pb, _ = evaluate(
+                    policies[base_rho].extras["windows"],
+                    nsims,
+                    rng,
+                    truth=(data.LAM0, data.K * m),
+                )
+                out[f"{fam}_{_slug_rho(rho)}_{_slug_mult(m)}_vs_base"] = (
+                    median_delta_ci(pa, pb)
+                )
+    np.savez(
+        outdir / "misspec.npz",
+        mults=np.array(mults),
+        rhos_sw=np.array(rhos_sw),
+        rhos_ms=np.array(rhos_ms),
     )
+    np.savez(outdir / "misspec_full.npz", **raw)  # ty: ignore[invalid-argument-type]
+    (outdir / "policies.json").write_text(json.dumps(policies_used, indent=2))
     return out
 
 
-def make_figures(outdir: Path, rhos_vis: tuple[float, ...] = (0.0, 0.05, 0.25)) -> list[str]:
+def make_figures(
+    outdir: Path, rhos_vis: tuple[float, ...] = (0.0, 0.05, 0.25)
+) -> list[str]:
     """Save: window-placement figures per model/rho, the rho-tilt figure pair,
     and the misspec median/dispersion figure.
 
@@ -254,32 +270,48 @@ def make_figures(outdir: Path, rhos_vis: tuple[float, ...] = (0.0, 0.05, 0.25)) 
     rhos_vis so a curve is only drawn for radii that exist in the data.
     """
     import matplotlib
+
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
-    from article.visualization import plot_rho_distributions, plot_rho_tilt, plot_solution
+
+    from article.visualization import (
+        plot_rho_distributions,
+        plot_rho_tilt,
+        plot_solution,
+    )
 
     figdir = outdir / "fig"
     figdir.mkdir(parents=True, exist_ok=True)
     saved = []
 
     # ---- window-placement + tilt figures (as before) --------------------
-    for name, rho in (("linear", 0.0), ("dddro", 0.05),
-                      ("multistage", 0.0), ("multistage", 0.05)):
+    for name, rho in (
+        ("linear", 0.0),
+        ("dddro", 0.05),
+        ("multistage", 0.0),
+        ("multistage", 0.05),
+    ):
         fig = plot_solution(plan(name, rho), show=False)
-        p = figdir / f"win_{name}_r{round(rho*1000):03d}.pdf"
-        fig.savefig(p, bbox_inches="tight"); plt.close(fig); saved.append(str(p))
+        p = figdir / f"win_{name}_r{round(rho * 1000):03d}.pdf"
+        fig.savefig(p, bbox_inches="tight")
+        plt.close(fig)
+        saved.append(str(p))
 
     for fn, stem in ((plot_rho_tilt, "rho_tilt"), (plot_rho_distributions, "rho_dist")):
         fig = fn(show=False)
         p = figdir / f"{stem}.pdf"
-        fig.savefig(p, bbox_inches="tight"); plt.close(fig); saved.append(str(p))
+        fig.savefig(p, bbox_inches="tight")
+        plt.close(fig)
+        saved.append(str(p))
 
     # ---- misspec figure (NEW: wired to misspec_full.npz) ----------------
     spec_path = outdir / "misspec.npz"
     full_path = outdir / "misspec_full.npz"
     if not (spec_path.exists() and full_path.exists()):
-        print("[figs] misspec files not found -- skipping misspec.pdf "
-              "(run --misspec first)")
+        print(
+            "[figs] misspec files not found -- skipping misspec.pdf "
+            "(run --misspec first)"
+        )
         return saved
 
     spec = np.load(spec_path)
@@ -298,14 +330,19 @@ def make_figures(outdir: Path, rhos_vis: tuple[float, ...] = (0.0, 0.05, 0.25)) 
                 mslug = _slug_mult(m)
                 key = f"profit_{fam}_{rslug}_{mslug}"
                 if key not in full:
-                    med.append(np.nan); lo.append(np.nan); hi.append(np.nan)
+                    med.append(np.nan)
+                    lo.append(np.nan)
+                    hi.append(np.nan)
                     continue
                 p = full[key]
                 q25, q50, q75 = np.percentile(p, [25, 50, 75])
-                med.append(q50); lo.append(q25); hi.append(q75)
+                med.append(q50)
+                lo.append(q25)
+                hi.append(q75)
             med, lo, hi = (np.array(x) for x in (med, lo, hi))
-            (line,) = ax.plot(mults, med, marker="o", ms=3, lw=1.2,
-                              label=rf"$\rho$={rho:g}")
+            (line,) = ax.plot(
+                mults, med, marker="o", ms=3, lw=1.2, label=rf"$\rho$={rho:g}"
+            )
             ax.fill_between(mults, lo, hi, alpha=0.15, color=line.get_color())
         ax.set_xlabel(r"truth multiplier $m$ (hazard severity)")
         ax.set_ylabel("realized profit (EUR)")
@@ -313,8 +350,8 @@ def make_figures(outdir: Path, rhos_vis: tuple[float, ...] = (0.0, 0.05, 0.25)) 
         ax.grid(alpha=0.3)
         ax.legend(fontsize=8)
     fig.suptitle(
-        "Out-of-sample performance under hazard misspecification "
-        "(median, band = IQR)", fontsize=11
+        "Out-of-sample performance under hazard misspecification (median, band = IQR)",
+        fontsize=11,
     )
     fig.tight_layout()
     p = figdir / "misspec.pdf"
@@ -336,28 +373,34 @@ def emit_macros(payloads: dict, path: Path) -> None:
             lines.append(f"\\newcommand{{\\{name}}}{{{val}}}")
 
     from article.data import T_TOT
+
     add("Ttot", str(T_TOT))
 
     v = payloads.get("validate", {})
     add("valEnumBestAction", str(v.get("enum_best_action", "--")))
     add("valEnumBest", v.get("enum_best_cost", float("nan")))
-    add("valLinearAction", str(v.get("linear_action", "--")))          # NEW
+    add("valLinearAction", str(v.get("linear_action", "--")))  # NEW
     add("valLinearObj", v.get("linear_objective", float("nan")))
     add("valLinearGap", v.get("linear_enum_gap", float("nan")))
-    add("valDddroZeroAction", str(v.get("dddro_rho0_action", "--")))   # NEW
+    add("valDddroZeroAction", str(v.get("dddro_rho0_action", "--")))  # NEW
     add("valDddroZeroObj", v.get("dddro_rho0_objective", float("nan")))
     add("valDddroGap", v.get("dddro_rho0_enum_gap", float("nan")))
     add("valMsWindows", ", ".join(map(str, v.get("multistage_windows", []))))  # NEW
     add("valMsObj", v.get("multistage_objective", float("nan")))
     add("valMsGap", v.get("multistage_identity_gap", float("nan")))
-    add("Nsims", str(payloads.get("nsim", 0)))                         # FIX: was "nsim"
+    add("Nsims", str(payloads.get("nsim", 0)))  # FIX: was "nsim"
 
     for key, d in payloads.get("sweep", {}).items():
         tag = "Lin" if key == "linear" else key.capitalize()
-        for suf, field in (("Win", "window"), ("Rob", "robust_value"),
-                           ("Yard", "yardstick_full"), ("Med", "median"),
-                           ("Mean", "mean"), ("Std", "std"),
-                           ("Fail", "n_failures_mean")):
+        for suf, field in (
+            ("Win", "window"),
+            ("Rob", "robust_value"),
+            ("Yard", "yardstick_full"),
+            ("Med", "median"),
+            ("Mean", "mean"),
+            ("Std", "std"),
+            ("Fail", "n_failures_mean"),
+        ):
             add(f"sw{tag}{suf}", d.get(field, float("nan")))
 
     for key, d in payloads.get("misspec", {}).items():
@@ -387,8 +430,11 @@ def main(argv: list[str] | None = None) -> None:
     p.add_argument("--all", action="store_true")
     p.add_argument("--rhos", default="0,0.01,0.05,0.1,0.25,0.5")
     p.add_argument("--rhos-ms", default="0,0.05")
-    p.add_argument("--rhos-vis", default="0,0.05,0.25",
-                   help="rho values drawn as curves in the misspec figure")
+    p.add_argument(
+        "--rhos-vis",
+        default="0,0.05,0.25",
+        help="rho values drawn as curves in the misspec figure",
+    )
     p.add_argument("--mults", default="1,1.5,2,3")
     p.add_argument("--nsim", type=int, default=1000)
     p.add_argument("--seed", type=int, default=0)
@@ -410,16 +456,16 @@ def main(argv: list[str] | None = None) -> None:
     if a.all or a.misspec:
         payloads["misspec"] = misspec(outdir, rhos, rhos_ms, mults, a.nsim, a.seed)
 
-    if payloads:                       # fix: macros only rewritten if an
-        payloads["nsim"] = a.nsim      # experiment actually ran this call
+    if payloads:  # fix: macros only rewritten if an
+        payloads["nsim"] = a.nsim  # experiment actually ran this call
         emit_macros(payloads, outdir / "macros.tex")
         (outdir / "summary.json").write_text(
-            json.dumps(payloads, indent=2, default=str))
+            json.dumps(payloads, indent=2, default=str)
+        )
         print(f"[macros] -> {outdir / 'macros.tex'}")
 
-    if a.all or a.figs:                # fix: the missing dispatch
-        saved = make_figures(outdir,
-                             tuple(float(x) for x in a.rhos_vis.split(",")))
+    if a.all or a.figs:  # fix: the missing dispatch
+        saved = make_figures(outdir, tuple(float(x) for x in a.rhos_vis.split(",")))
         print(f"[figs] {len(saved)} figures -> {outdir / 'fig'}")
 
 
