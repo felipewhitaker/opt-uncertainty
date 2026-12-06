@@ -55,7 +55,7 @@ def simulate_failures(windows: list[int], rng: np.random.Generator) -> list[int]
     return failures
 
 
-def simulate_realization(windows: list[int], rng: np.random.Generator) -> dict:
+def simulate_realization(windows, rng, noise_scale: float = 1.0) -> dict:
     """One full-horizon realization under policy `windows`:
     fresh (g, p) path (synthetic_paths), then failures (simulate_failures),
     both driven by the SAME rng in that order.
@@ -67,7 +67,7 @@ def simulate_realization(windows: list[int], rng: np.random.Generator) -> dict:
         'profit'   : revenue.sum() - crew (EUR)
         'g', 'p'   : the drawn path (MW, EUR/MWh)
     """
-    g_path, p_path = synthetic_paths(rng)
+    g_path, p_path = synthetic_paths(rng, noise_scale=noise_scale)
     revenue = g_path * p_path
     for s in windows:  # maintenance downtime
         revenue[s : s + WINDOW] = 0.0

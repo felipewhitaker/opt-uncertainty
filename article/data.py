@@ -87,7 +87,7 @@ _h = np.arange(T_TOT)
 
 
 def synthetic_paths(
-    rng: np.random.Generator, n: int = T_TOT
+    rng: np.random.Generator, n: int = T_TOT, noise_scale: float = 1.0
 ) -> tuple[np.ndarray, np.ndarray]:
     """Draw one fresh (generation, price) path of length n from the SAME
     generative process as the module scenarios (sinusoid + Gaussian noise,
@@ -97,9 +97,10 @@ def synthetic_paths(
     Returns (g_draw, p_draw), each shape (n,), units MW and EUR/MWh.
     """
     h = np.arange(n)
-    g_draw = np.clip(35 + 25 * np.sin(h / 12.0) + rng.normal(0, 8, n), 0, None)
+    # replace the two noise terms:
+    g_draw = np.clip(35 + 25 * np.sin(h / 12.0) + rng.normal(0, 8 * noise_scale, n), 0, None)
     p_draw = np.clip(
-        1.5 + 1.0 * np.sin(h / 16.0 + 1.0) + rng.normal(0, 0.5, n), -0.5, None
+        1.5 + 1.0 * np.sin(h / 16.0 + 1.0) + rng.normal(0, 0.5 * noise_scale, n), -0.5, None
     )
     return g_draw, p_draw
 

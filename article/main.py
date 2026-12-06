@@ -125,6 +125,11 @@ def main(argv: list[str] | None = None) -> None:
     p.add_argument("--outdir", type=Path, default=None,
                    help="directory for persisted experiment results")
     p.add_argument("--no-plot", action="store_true")
+
+    p.add_argument("--figs", action="store_true")
+    p.add_argument("--rhos-vis", default="0,0.05,0.25",
+                   help="rho values to draw as curves in the misspec figure")
+
     a = p.parse_args(argv)
 
     if a.backtest:
@@ -140,6 +145,12 @@ def main(argv: list[str] | None = None) -> None:
             from article.visualization import plot_backtest
             plot_backtest(res)
         return
+
+    if a.all or a.figs:
+        from article.experiments import make_figures
+        rhos_vis = tuple(float(x) for x in a.rhos_vis.split(","))
+        saved = make_figures(a.outdir, rhos_vis)
+        print(f"[figs] {len(saved)} figures -> {a.outdir / 'fig'}")
 
     rho = a.rho if a.rho is not None else _default_rho(a.model)
     sol = get(a.model).run(rho)
