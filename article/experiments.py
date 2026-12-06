@@ -151,6 +151,7 @@ def sweep_single(
     }
     for rho in rhos:
         sol = plan("dddro", rho)
+
         profits, fails = evaluate(
             sol.extras["windows"], nsims, np.random.default_rng(seed)
         )
@@ -215,10 +216,14 @@ def misspec(
                     "n_failures_mean": float(fails.mean()),
                     **stats(profits),
                 }
-            base = out[f"{fam}_{_slug_rho(base_rho)}_{_slug_mult(m)}"]
+            base_key = f"{fam}_{_slug_rho(base_rho)}_{_slug_mult(m)}"
             for rho in rhos:
                 if rho == base_rho:
                     continue
+                key = f"{fam}_{_slug_rho(rho)}_{_slug_mult(m)}"
+                out[key + "_vs_base"] = median_delta_ci(
+                    raw[f"profit_{key}"], raw[f"profit_{base_key}"]
+                )
                 # Paired CI: re-run the two cells sharing one rng for exact
                 # common random numbers within the bootstrap.
                 rng = np.random.default_rng(seed)
@@ -321,7 +326,7 @@ def make_figures(outdir: Path, rhos_vis: tuple[float, ...] = (0.0, 0.05, 0.25)) 
 
 # ----------------------------------------------------------------- macros
 def emit_macros(payloads: dict, path: Path) -> None:
-    """Write \newcommand macros for every number used in the Results LaTeX."""
+    """Write \\newcommand macros for every number used in the Results LaTeX."""
     lines: list[str] = []
 
     def add(name: str, val) -> None:
@@ -330,44 +335,44 @@ def emit_macros(payloads: dict, path: Path) -> None:
         else:
             lines.append(f"\\newcommand{{\\{name}}}{{{val}}}")
 
+    from article.data import T_TOT
+    add("Ttot", str(T_TOT))
+
     v = payloads.get("validate", {})
     add("valEnumBestAction", str(v.get("enum_best_action", "--")))
     add("valEnumBest", v.get("enum_best_cost", float("nan")))
+    add("valLinearAction", str(v.get("linear_action", "--")))          # NEW
     add("valLinearObj", v.get("linear_objective", float("nan")))
     add("valLinearGap", v.get("linear_enum_gap", float("nan")))
+    add("valDddroZeroAction", str(v.get("dddro_rho0_action", "--")))   # NEW
     add("valDddroZeroObj", v.get("dddro_rho0_objective", float("nan")))
     add("valDddroGap", v.get("dddro_rho0_enum_gap", float("nan")))
+    add("valMsWindows", ", ".join(map(str, v.get("multistage_windows", []))))  # NEW
     add("valMsObj", v.get("multistage_objective", float("nan")))
     add("valMsGap", v.get("multistage_identity_gap", float("nan")))
-    add("nsim", str(payloads.get("nsim", 0)))
+    add("Nsims", str(payloads.get("nsim", 0)))                         # FIX: was "nsim"
 
     for key, d in payloads.get("sweep", {}).items():
         tag = "Lin" if key == "linear" else key.capitalize()
-        add(f"sw{tag}Win", str(d.get("window", "--")))
-        add(f"sw{tag}Rob", d.get("robust_value", float("nan")))
-        add(f"sw{tag}Yard", d.get("yardstick_full", float("nan")))
-        add(f"sw{tag}Med", d.get("median", float("nan")))
-        add(f"sw{tag}Mean", d.get("mean", float("nan")))
-        add(f"sw{tag}Std", d.get("std", float("nan")))
-        add(f"sw{tag}Fail", d.get("n_failures_mean", float("nan")))
+        for suf, field in (("Win", "window"), ("Rob", "robust_value"),
+                           ("Yard", "yardstick_full"), ("Med", "median"),
+                           ("Mean", "mean"), ("Std", "std"),
+                           ("Fail", "n_failures_mean")):
+            add(f"sw{tag}{suf}", d.get(field, float("nan")))
 
     for key, d in payloads.get("misspec", {}).items():
-        parts = key.split("_")
         if key.endswith("_vs_base"):
             base_key = key[: -len("_vs_base")]
             fam, rslug, mslug = base_key.split("_")[:3]
-            add(f"ms{fam.upper()}{rslug.capitalize()}{mslug.capitalize()}Delta",
-                d.get("delta", float("nan")))
-            add(f"ms{fam.upper()}{rslug.capitalize()}{mslug.capitalize()}Lo",
-                d.get("lo", float("nan")))
-            add(f"ms{fam.upper()}{rslug.capitalize()}{mslug.capitalize()}Hi",
-                d.get("hi", float("nan")))
+            prefix = f"ms{fam.capitalize()}{rslug}{mslug.capitalize()}"  # FIX casing
+            add(prefix + "Delta", d.get("delta", float("nan")))
+            add(prefix + "Lo", d.get("lo", float("nan")))
+            add(prefix + "Hi", d.get("hi", float("nan")))
         else:
-            fam, rslug, mslug = parts[0], parts[1], parts[2]
-            add(f"ms{fam.upper()}{rslug.capitalize()}{mslug.capitalize()}Med",
-                d.get("median", float("nan")))
-            add(f"ms{fam.upper()}{rslug.capitalize()}{mslug.capitalize()}Std",
-                d.get("std", float("nan")))
+            fam, rslug, mslug = key.split("_")[:3]
+            prefix = f"ms{fam.capitalize()}{rslug}{mslug.capitalize()}"  # FIX casing
+            add(prefix + "Med", d.get("median", float("nan")))
+            add(prefix + "Std", d.get("std", float("nan")))
 
     path.write_text("\n".join(lines) + "\n")
 
@@ -382,6 +387,8 @@ def main(argv: list[str] | None = None) -> None:
     p.add_argument("--all", action="store_true")
     p.add_argument("--rhos", default="0,0.01,0.05,0.1,0.25,0.5")
     p.add_argument("--rhos-ms", default="0,0.05")
+    p.add_argument("--rhos-vis", default="0,0.05,0.25",
+                   help="rho values drawn as curves in the misspec figure")
     p.add_argument("--mults", default="1,1.5,2,3")
     p.add_argument("--nsim", type=int, default=1000)
     p.add_argument("--seed", type=int, default=0)
@@ -393,8 +400,8 @@ def main(argv: list[str] | None = None) -> None:
     rhos = tuple(float(x) for x in a.rhos.split(","))
     rhos_ms = tuple(float(x) for x in a.rhos_ms.split(","))
     mults = tuple(float(x) for x in a.mults.split(","))
-    payloads: dict = {"nsim": a.nsim}
 
+    payloads: dict = {}
     if a.all or a.validate:
         payloads["validate"] = validate(outdir)
         print("[validate]", json.dumps(payloads["validate"], default=str))
@@ -402,10 +409,18 @@ def main(argv: list[str] | None = None) -> None:
         payloads["sweep"] = sweep_single(outdir, rhos, a.nsim, a.seed)
     if a.all or a.misspec:
         payloads["misspec"] = misspec(outdir, rhos, rhos_ms, mults, a.nsim, a.seed)
-    if payloads:
+
+    if payloads:                       # fix: macros only rewritten if an
+        payloads["nsim"] = a.nsim      # experiment actually ran this call
         emit_macros(payloads, outdir / "macros.tex")
-        (outdir / "summary.json").write_text(json.dumps(payloads, indent=2, default=str))
+        (outdir / "summary.json").write_text(
+            json.dumps(payloads, indent=2, default=str))
         print(f"[macros] -> {outdir / 'macros.tex'}")
+
+    if a.all or a.figs:                # fix: the missing dispatch
+        saved = make_figures(outdir,
+                             tuple(float(x) for x in a.rhos_vis.split(",")))
+        print(f"[figs] {len(saved)} figures -> {outdir / 'fig'}")
 
 
 if __name__ == "__main__":
